@@ -1,4 +1,5 @@
 extends = "rerank-qwen3-vl.toml"
+description = "Search also attaches Ornith's reading of the top 3 document pages (figures, charts, tables)"
 
 # Search also attaches Ornith's reading of the top 3 document pages (figures, chart values, table
 # cells), so a harness that never calls read_page still sees them (docs/LOG.md).

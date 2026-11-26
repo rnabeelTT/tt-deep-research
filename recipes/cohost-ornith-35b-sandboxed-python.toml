@@ -1,4 +1,5 @@
 extends = "cohost-ornith-35b.toml"
+description = "The cohost bundle plus sandboxed Python for agents; needs the cohost tt-model build (README)"
 
 # The cohost recipe with sandboxed Python (run_python_code) for agents: the FRAMES numerical-reasoning
 # A/B against cohost-ornith-35b.toml (docs/LOG.md). Start the sandbox with

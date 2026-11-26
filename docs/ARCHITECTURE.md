@@ -49,7 +49,7 @@ ocr = "<name>"         # optional: vision OCR on the chips instead of PaddleOCR 
 [features]             # triage, ocr, ui, auto_tool_choice, read_pages
 ```
 
-Overlays (`extends = "../recipe.toml"`) change only what differs; `ttdr up --recipe <overlay>` hands the same file to the engine container (`TTDR_RECIPE`). Setting a role or optional service to `""` removes it. Examples: `recipes/llm-gpt-oss-20b.toml` (another LLM), `recipes/decide-kev-9b.toml` (another decision model), `recipes/minimal-stack.toml` (LLM and embedder only). The recipe is checked when loaded: unknown roles, missing required roles, and a role pointed at the wrong kind of model are all errors.
+Overlays (`extends = "../recipe.toml"`) change only what differs; `ttdr up --recipe <overlay>` hands the same file to the engine container (`TTDR_RECIPE`). Setting a role or optional service to `""` removes it. Examples: `recipes/llm-gpt-oss-20b.toml` (another LLM), `recipes/web-search-tavily.toml` (another web search); a role set to `""` drops it, so an overlay can serve only the LLM and embedder. The recipe is checked when loaded: unknown roles, missing required roles, and a role pointed at the wrong kind of model are all errors.
 
 ## Making changes
 

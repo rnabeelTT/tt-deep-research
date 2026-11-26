@@ -233,7 +233,7 @@ def _read(path: Path) -> dict:
 
 
 DEFAULT = "recipe.toml"
-DEFAULT_NAME = "separate-chips-ornith-35b"
+DEFAULT_NAME = "ornith-35b"
 """What `ttdr recipes` calls the default recipe; "default" also resolves to it."""
 
 

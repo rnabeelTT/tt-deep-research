@@ -1,4 +1,5 @@
 extends = "../recipe.toml"
+description = "The default plus sandboxed Python for agents (run_python_code); start the sandbox with docker compose --profile code up -d pyrun"
 
 # Agents compute with sandboxed Python (run_python_code) instead of in their heads: for FRAMES-style
 # arithmetic over gathered facts (docs/LOG.md). Start it with `docker compose --profile code up -d pyrun`.

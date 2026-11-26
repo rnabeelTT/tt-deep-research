@@ -62,7 +62,7 @@ def test_recipe_overlay_swaps_llm_and_judge_follows():
     assert r.llm.model == "openai/gpt-oss-20b"
     assert r.llm.url == RECIPE.llm.url
     assert r.judge == r.llm
-    assert list(r.served()) == ["gpt-oss", "qwen3vl_embed", "laya"]
+    assert list(r.served()) == ["gpt-oss", "qwen3vl_embed", "reranker"]
 
 
 def test_llm_applies_recipe_sampling_and_request_overrides():

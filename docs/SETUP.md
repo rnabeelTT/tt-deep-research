@@ -30,7 +30,7 @@ tt serve raahemnabeel/qwen3-vl-embedding-8b --yes --port 8005
 tt serve raahemnabeel/qwen3-vl-reranker-8b --yes --port 8004
 ```
 
-Ornith takes about 10 minutes from a first pull (4–5 cached). The claim checker (`verify`) is Ornith itself; recipes such as `recipes/decide-kev-9b.toml` put a separate decision model on chip 3 instead of the reranker (Laya, below, is the one the earlier A/Bs used).
+Ornith takes about 10 minutes from a first pull (4–5 cached). The claim checker (`verify`) is Ornith itself; a recipe can instead put a separate decision model on chip 3 in the reranker's place (Laya, below, is the one the earlier A/Bs used).
 
 **Ornith chat template.** Ornith's stock template raises "No user query found" when a request has no user turn. AI-Q's intent classifier sends system-only prompts. `configs/chat_templates/ornith.jinja` is the stock template with that one `raise` replaced by a fallback (a one-line diff). It's mounted through `/opt/tenstorrent/models`, which the container sees as `/hf`.
 

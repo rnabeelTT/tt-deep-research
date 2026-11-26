@@ -11,9 +11,28 @@ from ttdr.stack import app_services
 ROOT = Path(__file__).parents[1]
 RECIPE = recipe.load(ROOT / "recipe.toml")
 
+MINIMAL = """
+extends = "{root}/recipe.toml"
+[roles]
+decide = ""
+rerank = ""
+[services]
+searxng = ""
+[features]
+ocr = false
+ui = false
+"""
 
-def test_minimal_overlay_removes_roles_services_and_features():
-    r = recipe.load(ROOT / "recipes" / "minimal-stack.toml")
+
+def minimal(tmp_path):
+    """The smallest stack as an overlay: LLM + embedder only, corpus search only, no UI."""
+    path = tmp_path / "minimal.toml"
+    path.write_text(MINIMAL.format(root=ROOT))
+    return recipe.load(path)
+
+
+def test_minimal_overlay_removes_roles_services_and_features(tmp_path):
+    r = minimal(tmp_path)
     assert r.decide is None and r.services.searxng is None
     assert list(r.served()) == ["ornith", "qwen3vl_embed"]
     assert app_services(r) == ["engine"]
@@ -74,7 +93,7 @@ def test_features_reach_compose_through_env():
 
 
 def test_decide_can_be_the_llm():
-    r = recipe.load(Path(__file__).parents[1] / "recipes" / "verify-with-llm.toml")
+    r = RECIPE
     assert r.decide.kind == "chat" and r.decide.model == r.llm.model
     assert "laya" not in r.served()
 
@@ -88,16 +107,13 @@ def test_claim_checker_verifies_but_cannot_triage():
         recipe.Recipe.model_validate({**data, "features": {**data["features"], "triage": True}})
 
 
-def test_rerank_overlay_serves_a_reranker_on_chip_3_with_ornith_verifying():
+def test_rerank_overlay_serves_a_reranker_on_chip_3_with_ornith_verifying(tmp_path):
     r = recipe.load(ROOT / "recipes" / "rerank-qwen3-vl.toml")
     assert list(r.served()) == ["ornith", "qwen3vl_embed", "reranker"]
     assert r.roles["decide"] == "ornith"
     reranker = connect(r, httpx.AsyncClient()).rerank
     assert reranker.instruction and reranker.query_template == "{query}"
-    assert (
-        connect(recipe.load(ROOT / "recipes" / "minimal-stack.toml"), httpx.AsyncClient()).rerank
-        is None
-    )
+    assert connect(minimal(tmp_path), httpx.AsyncClient()).rerank is None
 
 
 def test_corpus_catalog_reaches_mcp_harness_and_aiq():
@@ -183,6 +199,6 @@ def test_catalog_says_what_each_recipe_serves_and_where(monkeypatch):
     assert cohost["bundles"] == ["raahemnabeel/cohost-ornith-35b-qwen3vl"]
     assert {m["cohosted_with"] for m in cohost["models"]} == {None, "ornith"}
     # Overlays don't inherit a description: only described recipes are listed by default.
-    assert recipes["rerank-qwen3-vl"]["description"] is None and default["description"]
+    assert recipes["verify-minicheck-cpu"]["description"] is None and default["description"]
     for name in ("cohost-ornith-122b", "cohost-qwen38-27b"):
         assert len(recipes[name]["bundles"]) == 1

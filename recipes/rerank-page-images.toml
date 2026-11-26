@@ -1,4 +1,5 @@
 extends = "rerank-qwen3-vl.toml"
+description = "Search fuses chunk and page-image hits and the reranker reads whole pages; index the page images first (ttdr index)"
 
 # Corpus search fuses chunk and page-image candidates and the reranker reads whole pages (docs/LOG.md).
 # Index the page images once: ttdr index (pages land in pages_qwen3vl).

@@ -1,6 +1,8 @@
-extends = "verify-with-llm.toml"
+extends = "../recipe.toml"
+description = "The default's chip layout with Ornith reading whole passages when it verifies (8,192-token states)"
 
-# Qwen3-VL-Reranker-8B on chip 3 (in Laya's place; Ornith answers verify) reorders the top 30
+# Ornith reads the whole passage when it answers verify's typed questions, so states aren't
+# windowed to a decision model's limit. Qwen3-VL-Reranker-8B on chip 3 (Ornith answers verify) reorders the top 30
 # embedding hits before the agent sees them (docs/LOG.md).
 [models.reranker]
 kind = "rerank"
@@ -12,3 +14,6 @@ instruction = "Given a research question, retrieve passages that contain informa
 
 [roles]
 rerank = "reranker"
+
+[models.ornith]
+max_state_tokens = 8192

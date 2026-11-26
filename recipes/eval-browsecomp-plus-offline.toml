@@ -1,4 +1,5 @@
 extends = "cohost-ornith-35b.toml"
+description = "BrowseComp-Plus: its fixed corpus only, no web, on the cohost bundle; needs the cohost tt-model build (README)"
 
 # BrowseComp-Plus: its fixed ~100k-page corpus only, in its own collection so it never mixes with
 # the private documents. No web search and no web fetches (features.offline).
