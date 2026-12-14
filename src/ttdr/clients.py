@@ -246,6 +246,9 @@ class Clients:
     decide: Decider | ChatDecider | Checker | None
     corpus: Corpus
     rerank: Reranker | None = None
+    recipe: Recipe | None = None
+    """The recipe these clients were made from: harnesses that build their own clients use it,
+    so `ttdr eval retry` answers with the run's recipe, not whichever one .env names."""
 
 
 def connect(recipe: Recipe, http: httpx.AsyncClient) -> Clients:
@@ -265,4 +268,5 @@ def connect(recipe: Recipe, http: httpx.AsyncClient) -> Clients:
             images=recipe.embed.vision,
         ),
         client(http, recipe.rerank) if recipe.rerank else None,
+        recipe,
     )

@@ -14,6 +14,11 @@ from ttdr.engine.rerank import Rerank
 from ttdr.evals.schema import Answer, Item
 
 
+def _recipe(clients: Clients) -> recipe.Recipe:
+    """The recipe the clients were made from (a retry's is the run's own), else the configured one."""
+    return getattr(clients, "recipe", None) or recipe.load()
+
+
 class System(Protocol):
     async def answer(self, item: Item, clients: Clients) -> Answer: ...
 
@@ -236,13 +241,15 @@ class DeepAgents:
     quick_tool_calls: int = 0
     scoped: bool = True
     """Search pinned to the suite's sources (SUITE_SOURCES); off, agents choose (before 11-05)."""
+    timeout_s: float | None = None
+    """Wall-clock cap per item; a late item is an error (`ttdr eval retry` re-answers it)."""
 
     async def answer(self, item: Item, clients: Clients) -> Answer:
         from ttdr.harness import DeepAgentsHarness
 
         start = time.perf_counter()
         h = DeepAgentsHarness(
-            recipe.load(),
+            _recipe(clients),
             self.max_subquestions,
             self.max_tool_calls,
             thinking=self.thinking,
@@ -259,7 +266,7 @@ class DeepAgents:
                 else {}
             ),
         )
-        r = await h.run(item.question)
+        r = await asyncio.wait_for(h.run(item.question), self.timeout_s)
         return Answer(
             id=item.id,
             text=r.report,
@@ -282,7 +289,7 @@ class Quest:
         from ttdr.quest import QuestHarness
 
         start = time.perf_counter()
-        r = await QuestHarness(recipe.load(), self.max_turns).run(item.question)
+        r = await QuestHarness(_recipe(clients), self.max_turns).run(item.question)
         return Answer(
             id=item.id,
             text=r.report,

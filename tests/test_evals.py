@@ -248,3 +248,33 @@ def test_deep_agents_search_only_what_each_suite_tests(monkeypatch):
         ("all", ()),
         ("all", ()),
     ]
+
+
+def test_retry_answers_with_the_runs_recipe(monkeypatch, tmp_path):
+    """A retry re-answers with the recipe the run recorded: deepagents loaded the configured one
+    (recipe.toml's Ornith, unless TTDR_RECIPE was set), and its server 404'd every retried item."""
+    from dataclasses import dataclass
+    from pathlib import Path
+
+    from ttdr import recipe
+    from ttdr.evals import runner, systems
+    from ttdr.evals.schema import Answer, Item
+
+    asked = []
+
+    @dataclass
+    class Echo:
+        async def answer(self, item, clients):
+            asked.append(systems._recipe(clients).llm.model)
+            return Answer(id=item.id, text="a", latency_s=0)
+
+    monkeypatch.setitem(runner.SYSTEMS, "echo", Echo)
+    monkeypatch.setattr(systems.recipe, "load", lambda *a: pytest.fail("read the configured recipe"))
+    run = recipe.Recipe.model_validate(recipe._read(Path("recipes/llm-gpt-oss-20b.toml").resolve()))
+    (tmp_path / "config.json").write_text(
+        json.dumps({"system": "echo", "params": {}, "recipe": run.model_dump(mode="json")})
+    )
+    (tmp_path / "items.jsonl").write_text(Item(id="i", suite="frames", question="q", answer="").model_dump_json() + "\n")
+    (tmp_path / "answers.jsonl").write_text(Answer(id="i", text="", latency_s=0, error="TimeoutError").model_dump_json() + "\n")
+    assert runner.retry(tmp_path, 1) == 1
+    assert asked == ["openai/gpt-oss-20b"]
