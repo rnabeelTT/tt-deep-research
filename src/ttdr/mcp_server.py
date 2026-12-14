@@ -13,7 +13,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from ttdr.corpus import library
-from ttdr.engine import Engine
+from ttdr.engine import Engine, watchdog
 from ttdr.engine.evidence import Evidence
 from ttdr.recipe import Recipe
 
@@ -309,6 +309,7 @@ def serve(recipe: Recipe, host: str, port: int, path: str) -> None:
 
     @asynccontextmanager
     async def lifespan(_):
+        watchdog.start(asyncio.get_running_loop())
         async with AsyncExitStack() as stack:
             for a in apps:
                 await stack.enter_async_context(a.router.lifespan_context(a))

@@ -124,12 +124,13 @@ def _text(result) -> str:
 class Engine:
     """The engine's MCP tools, one short connection per call (the server keeps no session).
 
-    A call that can't reach the engine is retried with backoff, so a restart of the engine
-    container (about 10 s) doesn't fail every research run in flight.
+    A call that can't reach the engine is retried with backoff (1 + 2 + ... + 64 s), so a restart
+    of the engine container (about 10 s) or a stalled engine (up to about 2 min seen under 8
+    concurrent runs) doesn't fail every research run in flight.
     """
 
     url: str
-    retries: int = 5
+    retries: int = 7
 
     async def _with_client(self, fn):
         for attempt in range(self.retries + 1):
