@@ -867,3 +867,29 @@ Also found and reverted a garbled edit to `recipes/rerank-qwen3-vl.toml` (made a
 - The model called Python on only 15 of 100 questions (11 correct there), so the tool explains part of the gain at most. The final run also searched with scope "all"; this one is web only (`SUITE_SOURCES`). Unpaired (the old answers aren't on this box), and ±9 points at n=100, so read it as an improvement of uncertain size, not a measured tool effect.
 - Two questions failed once with an ExceptionGroup and answered on retry; nothing in the sandbox logs. The runner now writes each failure's full traceback to `<run>/errors.log`.
 - Deck updated: FRAMES 66% → 73%.
+
+## Which LLM drives Deep Agents: five models on one 40-item mix (2026-12-02)
+
+**Config:** `deepagents`, suite `ab-llm` (40 items: 10 FinanceBench, 10 FRAMES, 6 HLE, 4 SimpleQA, 6 UniDoc, 4 DeepResearch Bench), concurrency 8, `timeout_s=2400`, each LLM cohosted with the embedder and reranker on all four chips. Closed-book: `b0 -s closedbook` (30 GPQA, 30 HLE), `thinking=true`, `max_tokens=32768`. **Judge:** Claude Opus 5.5, blinded (6 subagents on 373 undecided answers; 4 RACE subagents, one per DRB task, each run's report beside the reference). n = 36 short-answer items per arm, so this is indicative only: one item is 2.8 points.
+
+| Arm | LLM | Run | FinanceBench | FRAMES | HLE | SimpleQA | UniDoc | Total (36) | DRB RACE | Timeouts |
+|---|---|---|---|---|---|---|---|---|---|---|
+| A | Ornith-1.5-35B-A3B | `20261201-192034` | 80% | 40% | 17% | 100% | 83% | 22 | 0.376 | 2 |
+| B | Qwen3.8-27B | `20261202-021653` | 90% | 50% | 33% | 100% | 67% | 24 | **0.410** | 0 |
+| C | Inkling-2-Mini | `20261202-131649` | 90% | 70% | 50% | 75% | 67% | **26** | 0.365 | 0 |
+| D | gpt-oss-120b | `20261203-213724` | 60% | 60% | 0% | 75% | 50% | 18 | 0.230 | 7 (all recovered on retry) |
+| E | Ornith-1.5-122B | `20261202-060416` | 80% | 70% | 17% | 100% | 67% | 24 | 0.367 | 2 |
+
+| Closed-book | Run | GPQA (30) | HLE (30) |
+|---|---|---|---|
+| B Qwen3.8-27B | `20261202-030058-b0` | 87% | 13% |
+| C Inkling-2-Mini | `20261202-044052-b0` | 87% | 23% |
+| D gpt-oss-120b | `20261204-000457-b0` | 73% | 13% (12 read timeouts; first run `20261202-113541-b0`: 80%, 17%, 6) |
+| E Ornith-1.5-122B | `20261202-072202-b0` | 73% | 17% |
+
+- **D (gpt-oss-120b) is last on short answers and reports, even after a fix.** The first D run (`20261202-092344`: 6/36, RACE 0.130) was broken serving, not the model: most answers were word salad ending in `<|endoftext|>`. gpt-oss compiles and re-captures its own traces after tt-cohost has captured the embedder's and reranker's, and the 8B replays overwrote those new buffers. The bundle now leaves the 8B models untraced (`QWEN3VL_COHOST_TRACE_MAX_T=0`, KV pool 7,900 blocks), and the rerun's answers are clean: 18/36, −4 vs A, 0 of 6 on HLE. Its RACE 0.230 was judged against the reference alone, not beside the other arms. One DRB report says it found no evidence and another names no characters. An Inkling session leaves the board in a state where gpt-oss fails at device open (ethernet core timeout) until `tt-smi -r`. The other cohost bundles (Ornith-35B, Inkling, Ornith-122B) were replayed with the 8B models busy and don't show the overwrite.
+- **C (Inkling) is the best on short answers** (+4 over A; +3 FRAMES, +2 HLE, −1 SimpleQA, −1 UniDoc) and the best closed-book on HLE. Every answer starts with a leaked `<|end_message|>`, the token that ends its reasoning. It costs nothing in grading. The parser fix is published in `raahemnabeel/inkling-2-mini` (image `b6ea566ae263`).
+- **B (Qwen3.8-27B) writes the best long reports** (RACE 0.410, best on every dimension). E's DRB reports carry the writer's working notes and refusals ("I can't do this task as specified", "I don't have source material") in the body.
+- **E (122B) ties B on short answers** but is no better than A on HLE and the slowest to boot (25 min).
+- No paired difference against A has a 95% CI that excludes 0 at this n.
+- Fixes found on the way: assistant `name` dropped from requests, cohost recipes reject `serve_args`/`chat_template`, `ttdr up` fails when a container it saw disappears, the eval retry used the default recipe (the 404s in E), and `race-export` read a mixed suite's non-DRB items.
