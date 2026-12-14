@@ -1,5 +1,6 @@
 #!/bin/bash
-# usage (under flock): run_arm.sh RECIPE LABEL [index]
+# usage (under flock): [SOLO=1] [NOCB=1] run_arm_cb.sh RECIPE LABEL [index]
+# SOLO=1 adds ab-llm-solo at concurrency 1 (single-job latency); NOCB=1 skips the closed-book set
 R=$1; L=$2; IDX=$3
 S=${S:-$(cd "$(dirname "$0")" && pwd)}
 cd ${REPO:-$HOME/tt-deep-research}
@@ -27,13 +28,21 @@ if [ "$up" = 0 ]; then
     uv run python - "$RUN" <<'PY'
 import json,sys
 a=[json.loads(l) for l in open(sys.argv[1]+"/answers.jsonl")]
-print("answers",len(a),"errors",[x["id"] for x in a if x.get("error")])
+print("answers",len(a),"errors",[x["id"] for x in a if x.get("error")],
+      "end_message",sum("<|end_message|>" in (x.get("text") or "") for x in a))
 PY
     log "retry"
     uv run ttdr eval retry $RUN --concurrency 8 2>&1 | grep -v VIRTUAL_ENV | tail -2
   fi
+  if [ "$SOLO" = 1 ]; then
+    log "solo start"
+    uv run ttdr eval run deepagents -s ab-llm-solo --recipe $R --concurrency 1 -p timeout_s=2400 2>&1 | grep -v VIRTUAL_ENV > $S/solo-$L.log
+    SRUN=$(grep -o 'runs/[0-9-]*-deepagents[-0-9]*' $S/solo-$L.log | tail -1)
+    log "solo done run=$SRUN"
+    [ -n "$SRUN" ] && uv run ttdr eval retry $SRUN --concurrency 1 2>&1 | grep -v VIRTUAL_ENV | tail -2
+  fi
 fi
-if [ "$up" = 0 ] && [ "$L" != C2 ]; then "$(dirname "$0")"/closedbook.sh $R $L; fi
+if [ "$up" = 0 ] && [ "$L" != C2 ] && [ "$NOCB" != 1 ]; then "$(dirname "$0")"/closedbook.sh $R $L; fi
 log "down"
 uv run ttdr down --recipe $R 2>&1 | grep -v VIRTUAL_ENV | tail -5
 tt-model ps 2>&1 | tail -3
