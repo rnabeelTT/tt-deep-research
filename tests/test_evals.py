@@ -250,6 +250,26 @@ def test_deep_agents_search_only_what_each_suite_tests(monkeypatch):
     ]
 
 
+def test_b0_thinking_uses_the_recipe_models_switch(monkeypatch):
+    from types import SimpleNamespace
+
+    from ttdr.evals import systems
+    from ttdr.recipe import Model
+
+    def model(reasoning):
+        return Model(kind="chat", model="m", url="http://x/v1", reasoning=reasoning)
+
+    for reasoning, want in [
+        ("enable_thinking", {"chat_template_kwargs": {"enable_thinking": True}}),
+        ("reasoning_effort", {"reasoning_effort": "high"}),
+        ("template_effort", {"chat_template_kwargs": {"reasoning_effort": 0.9}}),
+    ]:
+        clients = SimpleNamespace(recipe=SimpleNamespace(llm=model(reasoning)))  # the run's recipe, as a retry's
+        monkeypatch.setattr(systems.recipe, "load", lambda: pytest.fail("read the configured recipe"))
+        assert systems.B0(thinking=True)._reasoning(clients) == want
+    assert systems.B0()._reasoning(SimpleNamespace(recipe=None)) == {"reasoning_effort": "medium"}
+
+
 def test_retry_answers_with_the_runs_recipe(monkeypatch, tmp_path):
     """A retry re-answers with the recipe the run recorded: deepagents loaded the configured one
     (recipe.toml's Ornith, unless TTDR_RECIPE was set), and its server 404'd every retried item."""

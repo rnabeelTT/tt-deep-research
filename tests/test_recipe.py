@@ -214,3 +214,16 @@ def test_catalog_says_what_each_recipe_serves_and_where(monkeypatch):
     assert all(r["description"] for r in recipes.values())
     for name in ("cohost-ornith-122b", "cohost-qwen38-27b"):
         assert len(recipes[name]["bundles"]) == 1
+
+
+def test_template_effort_switches_thinking_in_template_kwargs():
+    from ttdr.recipe import Model
+
+    m = Model(kind="chat", model="m", url="http://x/v1", reasoning="template_effort")
+    assert m.request_settings(True)["extra_body"] == {
+        "chat_template_kwargs": {"reasoning_effort": 0.9}
+    }
+    assert m.request_settings(False)["extra_body"] == {
+        "chat_template_kwargs": {"reasoning_effort": "none"}
+    }
+    assert m.request_settings()["extra_body"] == {}

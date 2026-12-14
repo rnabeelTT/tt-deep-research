@@ -38,13 +38,22 @@ class B0:
     async def answer(self, item: Item, clients: Clients) -> Answer:
         return await self._ask(clients, item, item.question, time.perf_counter())
 
+    def _reasoning(self, clients: Clients) -> dict:
+        """With thinking set, the recipe LLM's own switch (enable_thinking, reasoning_effort or
+        the template's effort), so a model A/B turns thinking on the same way for every model."""
+        if self.thinking is None:
+            return reasoning_params(self.reasoning_effort, None)
+        switch = _recipe(clients).llm.request_settings(self.thinking)["extra_body"]
+        keys = ("chat_template_kwargs", "reasoning_effort")
+        return {k: v for k, v in switch.items() if k in keys}
+
     async def _ask(
         self, clients: Clients, item: Item, user: str | list[dict], start: float, **extra
     ) -> Answer:
         r = await clients.llm.chat(
             [{"role": "system", "content": self.prompt}, {"role": "user", "content": user}],
             max_tokens=self.max_tokens,
-            **reasoning_params(self.reasoning_effort, self.thinking),
+            **self._reasoning(clients),
         )
         usage, choice = r["usage"], r["choices"][0]
         return Answer(

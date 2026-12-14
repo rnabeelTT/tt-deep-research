@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, model_validator
 
 Kind = Literal["chat", "embed", "decide", "check", "rerank"]
-Reasoning = Literal["enable_thinking", "reasoning_effort"]
+Reasoning = Literal["enable_thinking", "reasoning_effort", "template_effort"]
 
 # role -> (kinds it accepts, required?)
 ROLES: dict[str, tuple[tuple[str, ...], bool]] = {
@@ -37,7 +37,8 @@ class Model(BaseModel):
     profile: str | None = None
     sampling: dict[str, float | int] = {}
     reasoning: Reasoning | None = None
-    """How this model's thinking is switched: Qwen-style template flag or gpt-oss effort."""
+    """How this model's thinking is switched: Qwen-style template flag, gpt-oss effort, or an
+    effort in the chat template's kwargs (Inkling: 0.9, its default, or "none")."""
     vision: bool = True
     """Takes page images. Chat models off: agents get no read_page (one image request kills a
     server built without multi-user vision). Embedders off: scanned pages aren't embedded as
@@ -82,6 +83,8 @@ class Model(BaseModel):
             extra["chat_template_kwargs"] = {"enable_thinking": thinking}
         elif thinking is not None and self.reasoning == "reasoning_effort":
             extra["reasoning_effort"] = "high" if thinking else "low"
+        elif thinking is not None and self.reasoning == "template_effort":
+            extra["chat_template_kwargs"] = {"reasoning_effort": 0.9 if thinking else "none"}
         return {**top, "extra_body": extra}
 
 
