@@ -175,7 +175,17 @@ def mcp_tools(client, tools, fixed: dict[str, dict] | None = None) -> list[Struc
 
 class ReasoningChatOpenAI(ChatOpenAI):
     """ChatOpenAI that keeps the server's reasoning text (vLLM's reasoning_content), which the
-    base class drops, in the message's additional_kwargs, for the UI's thinking trace."""
+    base class drops, in the message's additional_kwargs, for the UI's thinking trace.
+
+    Sends assistant messages without the agent's name (Deep Agents sets "researcher"): Inkling's
+    chat template reads it as the called tool's name and rejects the request when they differ."""
+
+    def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        for message in payload.get("messages") or []:
+            if message.get("role") == "assistant":
+                message.pop("name", None)
+        return payload
 
     def _create_chat_result(self, response, generation_info=None):
         result = super()._create_chat_result(response, generation_info)
