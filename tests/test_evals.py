@@ -141,6 +141,14 @@ def test_race_total_and_relative():
         race.total({d: [8] for d in race.DIMENSIONS}, criteria)
 
 
+def test_race_reads_only_the_drb_answers_of_a_mixed_run(tmp_path):
+    from ttdr.evals import race
+
+    rows = [Answer(id=i, text="x", latency_s=0.0) for i in ("drb_7", "frames_436", "hle_1")]
+    (tmp_path / "answers.jsonl").write_text("".join(a.model_dump_json() + "\n" for a in rows))
+    assert list(race._answers(tmp_path)) == ["drb_7"]
+
+
 def test_chat_decider_answers_typed_questions():
     import asyncio
 

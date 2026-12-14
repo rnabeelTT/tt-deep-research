@@ -62,8 +62,9 @@ def _task_number(item_id: str) -> int:
 
 
 def _answers(run_dir: Path) -> dict[str, Answer]:
+    """The run's DeepResearch Bench answers; a mixed suite's other items are graded by judge-export."""
     lines = jsonl.lines(run_dir / "answers.jsonl")
-    return {a.id: a for a in map(Answer.model_validate_json, lines)}
+    return {a.id: a for a in map(Answer.model_validate_json, lines) if a.id.startswith("drb_")}
 
 
 def _task_file(item_id: str, prompt: str, criteria: dict, reports: dict[str, str]) -> str:
