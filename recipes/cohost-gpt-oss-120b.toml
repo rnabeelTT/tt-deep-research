@@ -1,0 +1,18 @@
+extends = "../recipe.toml"
+description = "gpt-oss-120b in one bundle on all four chips with the embedder and reranker in text mode; text-only (no read_page, scans found only after OCR) (local build, not on the Hub)"
+
+# gpt-oss-120b cohosted with the embedder and reranker (text mode) on all four chips, one bundle.
+[models.ornith]
+bundle = "/home/raahem/cohost-g120-build/build/cohost-gptoss-120b-qwen3vl/tt_kernel_manifest.json"
+profile = "p300x2"   # 131,072 context, KV pool 7,900 blocks = 505,600 tokens; 8B models untraced (journal:cohost-g120:0019-0022)
+model = "openai/gpt-oss-120b"
+# top_k <= 32 keeps the bundle's fused decode path (as recipes/llm-gpt-oss-20b.toml)
+sampling = { temperature = 1.0, top_k = 20, top_p = 1.0 }
+reasoning = "reasoning_effort"
+vision = false   # text-only: agents get no read_page
+serve_args = []
+chips = "0-3"
+cohosts = ["qwen3vl_embed", "reranker"]
+
+[models.qwen3vl_embed]
+vision = false   # the bundle's embedder runs in text mode

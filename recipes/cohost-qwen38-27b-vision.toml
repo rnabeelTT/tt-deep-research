@@ -1,0 +1,10 @@
+extends = "cohost-qwen38-27b.toml"
+description = "Qwen3.8-27B in one bundle, the embedder and reranker reading page images; the LLM itself is text-only (no read_page); KV pool 131K tokens (half the text profile's) to fit the vision towers"
+
+# The bundle's qwen38-vision profile (docs/LOG.md 2026-11-06) gives the embedder and reranker their
+# vision towers, so retrieval matches the other bundles (page images in the rerank pool). Qwen3.8
+# itself has no multi-user vision: one image request kills it ("image input requires the
+# single-user-vision profile", 2026-12-01), so the LLM stays text-only and agents get no read_page.
+[models.ornith]
+profile = "qwen38-vision"
+vision = false

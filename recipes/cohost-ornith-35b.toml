@@ -5,7 +5,7 @@ description = "Fastest: the same models in one bundle on all four chips, reads p
 # of three bundles on chips 0-1, 2 and 3 (docs/LOG.md).
 [models.ornith]
 bundle = "raahemnabeel/cohost-ornith-35b-qwen3vl"
-profile = "ornith35b-vision"   # the bundle's default since 2026-11-06: the embedder and reranker take images
+profile = "vision"   # the bundle's default (renamed from ornith35b-vision): the embedder and reranker take images
 serve_args = []
 chips = "0-3"
 cohosts = ["qwen3vl_embed", "reranker"]   # `ttdr up` serves the bundle with tt-model, not tt
