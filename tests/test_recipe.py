@@ -227,3 +227,14 @@ def test_template_effort_switches_thinking_in_template_kwargs():
         "chat_template_kwargs": {"reasoning_effort": "none"}
     }
     assert m.request_settings()["extra_body"] == {}
+
+
+def test_cohost_bundle_refuses_serve_args(tmp_path):
+    """tt-model takes no member flags for a cohost bundle: they would be dropped without a word."""
+    path = tmp_path / "flags.toml"
+    path.write_text(
+        f'extends = "{Path("recipes/cohost-ornith-35b.toml").resolve()}"\n'
+        '[models.ornith]\nserve_args = ["--max-num-batched-tokens", "4096"]\n'
+    )
+    with pytest.raises(ValidationError, match="cohost bundle, which takes no serve_args"):
+        recipe.load(path)

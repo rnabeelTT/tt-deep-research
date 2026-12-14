@@ -46,7 +46,8 @@ class Model(BaseModel):
     max_state_tokens: int | None = None
     """Decision models only: tokens per state (Laya 512, Kev 65,536)."""
     serve_args: list[str] = []
-    """Extra server flags `ttdr up` passes through `tt serve` (vLLM's, for vLLM bundles)."""
+    """Extra server flags `ttdr up` passes through `tt serve` (vLLM's, for vLLM bundles). Not for a
+    cohost bundle: tt-model takes no member flags, so they belong in its manifest."""
     chat_template: str | None = None
     """Repo path of a chat template that `ttdr up` stages for the server and passes to it."""
     query_template: str | None = None
@@ -184,6 +185,12 @@ class Recipe(BaseModel):
             raise ValueError(f"missing required roles: {', '.join(missing)}")
         if self.features.triage and self.decide and self.decide.kind == "check":
             raise ValueError("triage needs a decide or chat model; a claim checker only verifies")
+        for name, m in self.models.items():
+            # tt-model serves a cohost bundle with its manifest's member args: these would be dropped silently
+            ignored = [f for f in ("serve_args", "chat_template") if m.cohosts and getattr(m, f)]
+            if ignored:
+                raise ValueError(f"model {name!r} is a cohost bundle, which takes no {' or '.join(ignored)}; "
+                                 "set them in its manifest")
         return self
 
     def corpus_catalog(self, names=None, about: dict[str, str] | None = None) -> str:
