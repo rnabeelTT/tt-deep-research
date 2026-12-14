@@ -6,6 +6,7 @@ follows the recipe: models its roles use, app services its features enable.
 """
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
@@ -57,9 +58,7 @@ PORT_ENV = {
 DATA = ("qdrant", "searxng", "redis")  # started by the app's depends_on
 UI_SERVICES = {"ui", "deepagents", "ui-deepagents"}  # the two web UIs and Deep Agents' API for one
 AIQ_SERVICES = {"aiq", "ui"}  # AI-Q's harness: opt in with features.aiq
-COHOST_TT_MODEL = (
-    "git+https://github.com/rnabeelTT/tt-kernel-package-manager@raahem/cohost-mixed-groups"
-)
+COHOST_TT_MODEL = "git+https://github.com/tenstorrent/tt-model-manager@raahem/cohost-mixed-groups"
 INSTALL = {
     "docker": "install Docker Engine with the Compose plugin (https://docs.docker.com/engine/install/)",
     "git": "install git (needed once to clone AI-Q into external/aiq)",
@@ -144,6 +143,15 @@ def device_ids(chips: str) -> str:
         first, _, last = part.partition("-")
         ids += range(int(first), int(last or first) + 1)
     return ",".join(map(str, ids))
+
+
+def serve_hint(log: Path) -> str | None:
+    """What to do about a failed serve the log explains: a tt-model without mixed cohost
+    groups names the bundle's runtime keys as invalid (both builds call themselves 0.1.0)."""
+    text = log.read_text(errors="replace") if log.exists() else ""
+    if "not valid for kind cohost" in text:
+        return INSTALL["tt-model"]
+    return None
 
 
 def serve_command(m: Model) -> list[str]:
@@ -233,6 +241,8 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
     chips = {n: f"chips {m.chips}" if m.chips else "" for n, m in shown.items()}
     chips = {n: c.ljust(max(map(len, chips.values()))) for n, c in chips.items()}  # stages line up
     began, checked = time.time(), 0.0
+    seen: set[str] = set()  # models whose container has been running
+    exited: set[str] = set()
     with progress.Board(labels) as board:
         for n in shown:
             stage = "already serving" if up.get(n) else "starting" if n in starts else "loading"
@@ -254,14 +264,32 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
                 for n in answering & set(shown):
                     if board.state(n) == "running":
                         board.set(n, detail=chips[n], state="done")
+                # a detached container that exits while loading would otherwise hold the wait to its timeout
+                running = _running_bundles()
+                for n in shown:
+                    if board.state(n) != "running" or not shown[n].bundle:
+                        continue
+                    if is_running(shown[n].bundle, running):
+                        seen.add(n)
+                    elif n in seen:
+                        board.set(n, detail=" · ".join(filter(None, [chips[n], "container exited"])), state="failed")
+                        exited.add(n)
             time.sleep(1)
         failed = [n for n in shown if board.state(n) == "failed"]
         late = [n for n in shown if board.state(n) == "running"]
         for n in late:
             board.set(n, state="failed")
     for n in failed:
+        if n in exited:
+            progress.pointer(
+                f"{labels[n]}: its container exited while loading; "
+                "`docker logs $(docker ps -lq --filter label=org.tenstorrent.tt-model)`"
+            )
+            continue
         progress.pointer(f"{labels[n]} did not start; the end of {progress.shown(starts[n][1])}:")
         progress.tail(starts[n][1])
+        if hint := serve_hint(starts[n][1]):
+            progress.pointer(hint)
     if failed:
         raise SystemExit(1)
     if late:
@@ -444,11 +472,13 @@ def down(recipe: Recipe, keep_models: bool = False) -> None:
     running = _running_bundles()
     with progress.Board({n: m.model.split("/")[-1] for n, m in hosts.items()}) as board:
         for name, m in hosts.items():
-            if m.bundle not in running:
+            if not is_running(m.bundle, running):
                 board.set(name, detail="not running", state="done")
                 continue
             with (LOGS / "stop.log").open("a") as out:
-                stop = ["tt", "model", "stop", m.bundle]
+                # the same tool that served it: `tt-model` for cohost bundles (serve_command)
+                stop = ["tt-model" if m.cohosts else "tt", *([] if m.cohosts else ["model"])]
+                stop += ["stop", m.bundle]
                 code = subprocess.run(stop, stdout=out, stderr=out, check=False).returncode
             if code:  # keep stopping the others
                 board.set(name, detail=f"see {progress.shown(LOGS / 'stop.log')}", state="failed")
@@ -456,6 +486,22 @@ def down(recipe: Recipe, keep_models: bool = False) -> None:
                 board.set(name, detail="stopped", state="done")
     if any(board.state(n) == "failed" for n in hosts):
         raise SystemExit(1)
+
+
+def is_running(bundle: str, running: set[str]) -> bool:
+    """Whether a recipe's bundle is among the running ones (their repo labels). A local build
+    (a path to its tt_kernel_manifest.json) is matched by its package name, which is the
+    last part of the repo it will be pushed to."""
+    if bundle in running:
+        return True
+    path = Path(bundle).expanduser()
+    if path.suffix != ".json" or not path.is_file():
+        return False
+    try:
+        name = json.loads(path.read_text()).get("name")
+    except (OSError, ValueError):
+        return False
+    return bool(name) and name in {r.rsplit("/", 1)[-1] for r in running}
 
 
 def _running_bundles() -> set[str]:

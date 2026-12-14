@@ -55,11 +55,11 @@ uv run ttdr up
 
 # Optional: one cohost bundle on all four chips, fastest; the embedder and reranker take images too
 # (one per input). Needs this tt-model build (stock tt-model lacks mixed cohost groups):
-#  uv tool install --force git+https://github.com/rnabeelTT/tt-kernel-package-manager@raahem/cohost-mixed-groups
+#  uv tool install --force git+https://github.com/tenstorrent/tt-model-manager@raahem/cohost-mixed-groups
 uv run ttdr up --recipe recipes/cohost-ornith-35b.toml
 ```
 
-The cohost bundle is built from `models/autoports/cohost_ornith_qwen3vl` on branch `raahem/cohost-ornith-qwen3vl` of [rnabeelTT/tt-metal](https://github.com/rnabeelTT/tt-metal/tree/raahem/cohost-ornith-qwen3vl/models/autoports/cohost_ornith_qwen3vl) (build, card and vision fixes); its runtime is `tt-model` branch `raahem/cohost-mixed-groups` of [rnabeelTT/tt-kernel-package-manager](https://github.com/rnabeelTT/tt-kernel-package-manager/tree/raahem/cohost-mixed-groups).
+The cohost bundle is built from `models/autoports/cohost_ornith_qwen3vl` on branch `raahem/cohost-ornith-qwen3vl` of [rnabeelTT/tt-metal](https://github.com/rnabeelTT/tt-metal/tree/raahem/cohost-ornith-qwen3vl/models/autoports/cohost_ornith_qwen3vl) (build, card and vision fixes); its runtime is `tt-model` branch `raahem/cohost-mixed-groups` of [tenstorrent/tt-model-manager](https://github.com/tenstorrent/tt-model-manager/tree/raahem/cohost-mixed-groups).
 
 To switch, stop the running models first (`uv run ttdr down --recipe <the recipe now serving>`), then `ttdr up` with the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
 

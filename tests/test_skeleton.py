@@ -123,6 +123,7 @@ def _serve_fakes(monkeypatch, tmp_path, returncode=0):
 
     monkeypatch.chdir(tmp_path)
     events: list[str] = []
+    monkeypatch.setattr(stack, "_running_bundles", set)  # no container listing in tests
 
     class Proc:
         def __init__(self, cmd, stdout, **_):
@@ -221,3 +222,51 @@ def test_up_runs_ai_q_beside_deep_agents_only_when_asked(monkeypatch, args, aiq)
     assert result.exit_code == 0, result.output
     services = stack.app_services(started[0])
     assert ("aiq" in services and "ui" in services) is aiq and "deepagents" in services
+
+
+def test_serve_hint_names_the_cohost_tt_model(tmp_path):
+    from ttdr import stack
+
+    log = tmp_path / "serve.log"
+    log.write_text("LauncherError: runtime key(s) ['profiles'] are not valid for kind cohost\n")
+    assert "cohost-mixed-groups" in stack.serve_hint(log)
+    log.write_text("some other failure\n")
+    assert stack.serve_hint(log) is None
+    assert stack.serve_hint(tmp_path / "missing.log") is None
+
+
+def test_is_running_matches_a_local_build_by_its_name(tmp_path):
+    import json
+
+    from ttdr import stack
+
+    running = {"raahemnabeel/cohost-inkling-2-mini-qwen3vl"}
+    assert stack.is_running("raahemnabeel/cohost-inkling-2-mini-qwen3vl", running)
+    manifest = tmp_path / "tt_kernel_manifest.json"
+    manifest.write_text(json.dumps({"name": "cohost-inkling-2-mini-qwen3vl"}))
+    assert stack.is_running(str(manifest), running)
+    manifest.write_text(json.dumps({"name": "cohost-gptoss-120b-qwen3vl"}))
+    assert not stack.is_running(str(manifest), running)
+    assert not stack.is_running("raahemnabeel/other", running)
+
+
+def test_up_stops_waiting_when_a_loading_container_exits(monkeypatch):
+    """A detached container that dies while loading fails `ttdr up` at once, not at its timeout."""
+    from ttdr import recipe as rec
+    from ttdr import stack
+
+    r = rec.load("recipes/cohost-ornith-35b.toml")
+    shown = {n: m for n, m in r.served().items() if m.cohosts}
+    clock = iter(range(0, 10_000, 11))
+    monkeypatch.setattr(stack.time, "time", lambda: next(clock))
+    monkeypatch.setattr(stack.time, "sleep", lambda s: None)
+
+    async def nothing_answers(recipe):
+        return []
+
+    monkeypatch.setattr(stack.health, "run", nothing_answers)
+    listings = iter([{m.bundle for m in shown.values()}, set()])
+    monkeypatch.setattr(stack, "_running_bundles", lambda: next(listings, set()))
+    with pytest.raises(SystemExit):
+        stack._watch(r, shown, {}, {}, timeout_s=1800)
+    assert next(clock) < 100  # three checks, not 1,800 s of them
