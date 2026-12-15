@@ -64,8 +64,8 @@ TT_MIN = (1, 3, 0)
 INSTALL = {
     "docker": "install Docker Engine with the Compose plugin (https://docs.docker.com/engine/install/)",
     "git": "install git (needed once to clone AI-Q into external/aiq)",
-    "tt": f"install the Tenstorrent CLI, tt >= {'.'.join(map(str, TT_MIN))} "
-    "(`tt self update --yes` if already installed)",
+    "tt": f"install the Tenstorrent CLI, tt >= {'.'.join(map(str, TT_MIN))}: "
+    "`uv tool install tenstorrent`",
     "hf": "`uv tool install huggingface_hub` (for the recipe's prefetch snapshots)",
 }
 
@@ -128,8 +128,17 @@ def access_problems(recipe: Recipe, up: dict[str, bool] | None = None) -> list[s
     return problems
 
 
+def _fix(tool: str) -> str:
+    """How to get a missing tool: an installed tt that is too old says its version instead."""
+    if tool == "tt" and shutil.which("tt"):
+        found = ".".join(map(str, tt_version())) or "an unknown version"
+        want = ".".join(map(str, TT_MIN))
+        return f"this is tt {found}; tt {want} or newer serves the recipe's bundles: `tt self update --yes`"
+    return INSTALL[tool]
+
+
 def preflight(recipe: Recipe, up: dict[str, bool]) -> None:
-    lines = [f"  {t}: {INSTALL[t]}" for t in missing_tools(recipe, up)]
+    lines = [f"  {t}: {_fix(t)}" for t in missing_tools(recipe, up)]
     lines += [f"  {p}" for p in access_problems(recipe, up)]
     if lines:
         raise SystemExit("ttdr up can't start yet:\n" + "\n".join(lines))

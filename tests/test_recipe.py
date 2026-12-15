@@ -175,10 +175,12 @@ def test_every_recipe_is_served_with_tt_and_needs_a_tt_that_runs_cohost_bundles(
     )
     assert stack.missing_tools(split) == stack.missing_tools(default) == []
     version = "tt 1.2.2\n"  # its tt-model pin predates cohost bundles
-    assert stack.missing_tools(default) == ["tt"] and "1.3.0" in stack.INSTALL["tt"]
+    assert stack.missing_tools(default) == ["tt"]
+    assert stack._fix("tt").startswith("this is tt 1.2.2; tt 1.3.0 or newer")
     assert stack.missing_tools(default, {"ornith": True}) == []  # already serving: nothing to run
     have.discard("tt")
     assert stack.missing_tools(split) == ["tt"]
+    assert "uv tool install tenstorrent" in stack._fix("tt")
 
 
 def test_up_says_when_docker_or_the_model_cache_is_out_of_reach(monkeypatch, tmp_path):
