@@ -8,7 +8,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from ttdr import harness, recipe
 
-RECIPE = recipe.load(Path(__file__).parents[1] / "recipe.toml")
+RECIPE = recipe.load(Path(__file__).parents[1] / "recipe.toml", moved=False)  # not the ports a real `ttdr up` recorded
 
 
 class FakeClient:

@@ -5,7 +5,7 @@ from ttdr import mcp_server, recipe
 from ttdr.engine import web
 from ttdr.engine.evidence import Evidence, web_id
 
-RECIPE = recipe.load(Path(__file__).parents[1] / "recipe.toml")
+RECIPE = recipe.load(Path(__file__).parents[1] / "recipe.toml", moved=False)  # not the ports a real `ttdr up` recorded
 EV = Evidence(web_id("https://a"), "web", "T", "https://a", "snippet")
 
 

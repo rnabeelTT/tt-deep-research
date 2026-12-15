@@ -1,5 +1,5 @@
 extends = "../recipe.toml"
-description = "Inkling-2-Mini on chips 0-1, embedder 2, reranker 3 (published bundles): 491K context, 131 tok/s for one user, 285 across 8, unaffected by search; reads page images"
+description = "Inkling-2-Mini (reads page images) on chips 0-1, embedder on 2, reranker on 3, served with tt alone. The most short answers right in our tests (27 of 36, default 26) and 491K context, but each question takes about 10x as long as on the default"
 
 # Inkling-2-Mini's published bundle on two chips, beside the standalone embedder (chip 2) and
 # reranker (chip 3), the layout of recipes/ornith-35b.toml. Against its cohost bundle (raahemnabeel/cohost-inkling-2-mini-qwen3vl):

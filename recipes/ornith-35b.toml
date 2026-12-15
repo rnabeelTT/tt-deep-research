@@ -1,5 +1,5 @@
 extends = "../recipe.toml"
-description = "Ornith 35B (reads page images) on chips 0-1, embedder 2, reranker 3, published standalone bundles served with tt: 262K context, 1.82M-token KV cache (about 7 full-length chats at once); 119 tok/s for one user, 689 across 32"
+description = "Ornith 1.5 35B (reads page images) on chips 0-1, embedder on 2, reranker on 3, served with tt alone (no tt-model). For when search must never slow the LLM or many people use it at once (32 conversations); a few fewer right answers and weaker reports than the default in our tests, and slower per question"
 
 # The default until 2026-12: three bundles on their own chips, so search never slows generation and
 # nothing needs the cohost tt-model. In the 2026-12 A/B it answered fewer short questions than the

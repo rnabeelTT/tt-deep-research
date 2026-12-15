@@ -9,8 +9,8 @@ from ttdr.clients import connect
 from ttdr.stack import app_services
 
 ROOT = Path(__file__).parents[1]
-RECIPE = recipe.load(ROOT / "recipe.toml")
-SPLIT = recipe.load(ROOT / "recipes/ornith-35b.toml")
+RECIPE = recipe.load(ROOT / "recipe.toml", moved=False)  # not the ports a real `ttdr up` recorded
+SPLIT = recipe.load(ROOT / "recipes/ornith-35b.toml", moved=False)  # not the ports a real `ttdr up` recorded
 
 MINIMAL = """
 extends = "{root}/recipe.toml"

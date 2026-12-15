@@ -14,8 +14,8 @@ uv tool install git+https://github.com/tenstorrent/tt-model-manager@main   # tt-
 # Docker Engine with the Compose plugin: https://docs.docker.com/engine/install/ubuntu/
 sudo usermod -aG docker $USER                # then log out and back in
 
-# 2. The code (a private repo: `gh auth login` first, with access to rnabeelTT)
-gh repo clone rnabeelTT/tt-deep-research && cd tt-deep-research
+# 2. The code
+git clone https://github.com/rnabeelTT/tt-deep-research && cd tt-deep-research
 uv sync
 
 # 3. Everything, one command (first run ~45 min: model downloads, image builds and the bundle's first boot; ~5 min later)
@@ -57,7 +57,7 @@ uv run ttdr up
 uv run ttdr up --recipe ornith-35b
 ```
 
-In the A/B the default tied the best short-answer score (26 of 36, Ornith-35B 22), wrote the best reports (RACE 0.424) and finished a job in a third to a ninth of the others' time (median 77 s on the mixed suite); it decodes at 144 tok/s for one user and 538 across 8, about 3x slower while the embedder or reranker works. Its bundle runs moconnor/qwen3.8-27b-QB2 unchanged, with the 8B models ported to its TTNN and a warmup that leaves nothing to compile after trace capture (build and checks in `scripts/ab-llm/cohost-qwen38-dflash/` on the `ab-llm-tools` branch). The first boot takes about 17 minutes while its caches fill, later ones about 4.
+In the A/B the default tied the best short-answer score (26 of 36, Ornith-35B 22), wrote the best reports (RACE 0.424) and finished a job in a third to a ninth of the others' time (median 77 s on the mixed suite); it decodes at 144 tok/s for one user and 538 across 8, about 3x slower while the embedder or reranker works. Its bundle runs moconnor/qwen3.8-27b-QB2 unchanged, with the 8B models ported to its TTNN and a warmup that leaves nothing to compile after trace capture (build and checks in `bundles/cohost-qwen38-dflash/`). The first boot takes about 17 minutes while its caches fill, later ones about 4.
 
 To switch, stop the running models first (`uv run ttdr down --recipe <the recipe now serving>`), then `ttdr up` with the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
 

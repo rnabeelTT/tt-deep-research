@@ -5,3 +5,6 @@ __pycache__/
 data/
 runs/
 external/
+
+# Member code for rebuilding the default bundle (bundles/cohost-qwen38-dflash/README.md)
+bundles/member-src/

@@ -1,5 +1,5 @@
 extends = "../recipe.toml"
-description = "The default with Tavily for web search instead of SearXNG: no rate-limit lockouts; needs TAVILY_API_KEY (free tier ~1,000 searches a month)"
+description = "The default with Tavily instead of SearXNG for web search: no rate-limit lockouts. Needs TAVILY_API_KEY in .env (free tier about 1,000 searches a month; a deep research question uses dozens)"
 
 # Tavily as the web backend (TAVILY_API_KEY in .env). Opt-in only: the free tier is ~1,000
 # searches a month and one DRB dev run takes several hundred, so A/Bs use it on purpose.

@@ -190,7 +190,13 @@ def app_services(recipe: Recipe) -> list[str]:
     ]
 
 
+DOWNLOAD_S = 4 * 3600
+"""How long a serve may spend downloading its image and weights before its model loads."""
+
+
 def serve_models(recipe: Recipe, log, timeout_s: float = 1800, name: str = "") -> None:
+    """Serve the recipe's models that aren't answering; each gets TIMEOUT_S to load once its
+    downloads finish (a first boot that fills the device caches takes up to about 20 min)."""
     up = {c.name.split(" ")[0]: c.ok for c in asyncio.run(health.run(recipe))}
     preflight(recipe, up)
     served = recipe.served()
@@ -215,7 +221,8 @@ def serve_models(recipe: Recipe, log, timeout_s: float = 1800, name: str = "") -
     if todo:
         how = "each on its own chips" if pinned else "tt picks the chips, one at a time"
         progress.note(
-            f"{len(todo)} models to start, {how} · 10-15 min from cold · logs in "
+            f"{len(todo)} {'bundle' if len(todo) == 1 else 'bundles'} to start, {how} · downloads first, then "
+            f"5-20 min to load (the first boot is the longest) · logs in "
             f"{progress.shown(LOGS)}"
         )
     if not pinned:  # tt picks the chips: one model at a time, largest first, for a stable order
@@ -250,6 +257,7 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
     chips = {n: f"chips {m.chips}" if m.chips else "" for n, m in shown.items()}
     chips = {n: c.ljust(max(map(len, chips.values()))) for n, c in chips.items()}  # stages line up
     began, checked = time.time(), 0.0
+    loading = {n: began for n in shown if n not in starts}  # when each began to load: its downloads done
     seen: set[str] = set()  # models whose container has been running
     exited: set[str] = set()
     with progress.Board(labels) as board:
@@ -258,12 +266,17 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
             board.set(n, detail=" · ".join(filter(None, [chips[n], stage])))
             if up.get(n):
                 board.set(n, state="done")
-        while any(board.state(n) == "running" for n in shown) and time.time() - began < timeout_s:
+        def overdue(n: str) -> bool:
+            now = time.time()
+            return now - loading[n] > timeout_s if n in loading else now - began > DOWNLOAD_S
+
+        while any(board.state(n) == "running" and not overdue(n) for n in shown):
             for n, (proc, _) in starts.items():
-                if board.state(n) == "running" and proc.poll() is not None:
+                if board.state(n) == "running" and n not in loading and proc.poll() is not None:
                     if proc.returncode:
                         board.set(n, state="failed")
                     else:
+                        loading[n] = time.time()
                         board.set(n, detail=" · ".join(filter(None, [chips[n], "loading"])))
             if any(board.state(n) == "failed" for n in shown):
                 break
@@ -275,10 +288,10 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
                         board.set(n, detail=chips[n], state="done")
                 # a detached container that exits while loading would otherwise hold the wait to its timeout
                 running = _running_bundles()
-                for n in shown:
-                    if board.state(n) != "running" or not shown[n].bundle:
+                for n, m in shown.items():
+                    if board.state(n) != "running" or not m.bundle:
                         continue
-                    if is_running(shown[n].bundle, running):
+                    if is_running(m.bundle, running):
                         seen.add(n)
                     elif n in seen:
                         board.set(n, detail=" · ".join(filter(None, [chips[n], "container exited"])), state="failed")
@@ -302,7 +315,9 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
     if failed:
         raise SystemExit(1)
     if late:
-        logs = "; ".join(f"`tt model logs {shown[n].bundle} --follow`" for n in late)
+        logs = "; ".join(
+            f"`{'tt-model logs' if shown[n].cohosts else 'tt model logs'} {shown[n].bundle} --follow`" for n in late
+        )
         progress.pointer(f"not answering after {progress.duration(timeout_s)}: {logs}")
         raise SystemExit(1)
 

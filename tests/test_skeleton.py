@@ -8,8 +8,8 @@ import pytest
 from ttdr import health, recipe
 from ttdr.clients import client, connect
 
-RECIPE = recipe.load(Path(__file__).parents[1] / "recipe.toml")
-SPLIT = recipe.load(Path(__file__).parents[1] / "recipes/ornith-35b.toml")
+RECIPE = recipe.load(Path(__file__).parents[1] / "recipe.toml", moved=False)  # not the ports a real `ttdr up` recorded
+SPLIT = recipe.load(Path(__file__).parents[1] / "recipes/ornith-35b.toml", moved=False)  # not the ports a real `ttdr up` recorded
 """Three bundles on their own chips, served with tt (the default until 2026-12)."""
 
 
@@ -163,6 +163,33 @@ def test_up_starts_pinned_models_together_and_waits_for_all(monkeypatch, tmp_pat
     stack.serve_models(SPLIT, lambda m: None)
     assert [e.split()[0] for e in events[:3]] == ["start"] * 3  # all started before any polled
     assert all((tmp_path / "data/logs" / f"serve-{n}.log").exists() for n in names)
+
+
+def test_up_times_the_load_from_when_downloads_finish(monkeypatch, tmp_path):
+    """A serve that downloads for longer than the load timeout still gets the whole timeout to
+    load: a first pull of a large bundle is not a failed boot."""
+    stack, _, names = _serve_fakes(monkeypatch, tmp_path)
+    state = {"polls": 0}
+
+    class Downloading:
+        def __init__(self, cmd, stdout, **_):
+            self.returncode = None
+
+        def poll(self):
+            state["polls"] += 1
+            if state["polls"] > 3 * 40:  # three serves download for 40 rounds (the fake clock: ~2,600 s)
+                self.returncode = 0
+            return self.returncode
+
+    async def health_run(_recipe):
+        if state["polls"] > 3 * 40:
+            state["loading_checks"] = state.get("loading_checks", 0) + 1
+        done = state.get("loading_checks", 0) > 5  # answers a few hundred s into loading
+        return [type("C", (), {"name": n, "ok": done})() for n in names]
+
+    monkeypatch.setattr(stack.subprocess, "Popen", Downloading)
+    monkeypatch.setattr(stack.health, "run", health_run)
+    stack.serve_models(SPLIT, lambda m: None, timeout_s=1000)  # the downloads alone outlast it
 
 
 def test_up_stops_at_a_failed_start_and_shows_its_log(monkeypatch, tmp_path, capsys):

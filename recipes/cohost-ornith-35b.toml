@@ -1,5 +1,5 @@
 extends = "../recipe.toml"
-description = "Ornith 35B, the embedder and reranker in one bundle on all four chips (the README benchmark's recipe), reads page images. 212 tok/s for one user, 839 across 8; needs the cohost tt-model"
+description = "Ornith 1.5 35B, the embedder and the reranker as one bundle on all four chips: the stack the README's final benchmark numbers ran on; use it to reproduce them. Needs tt-model"
 
 # Ornith 1.5 35B-A3B cohosted with the embedder and reranker on all four chips, one bundle, instead
 # of three bundles on chips 0-1, 2 and 3 (docs/LOG.md). The README's benchmark ran on it.
