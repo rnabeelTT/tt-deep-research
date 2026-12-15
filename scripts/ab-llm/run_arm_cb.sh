@@ -1,5 +1,6 @@
 #!/bin/bash
 # usage (under flock): [SOLO=1] [NOCB=1] run_arm_cb.sh RECIPE LABEL [index]
+# $S/extra-LABEL.sh, if present, runs with the stack up (args RECIPE LABEL) before closed-book.
 # SOLO=1 adds ab-llm-solo at concurrency 1 (single-job latency); NOCB=1 skips the closed-book set
 R=$1; L=$2; IDX=$3
 S=${S:-$(cd "$(dirname "$0")" && pwd)}
@@ -42,6 +43,7 @@ PY
     [ -n "$SRUN" ] && uv run ttdr eval retry $SRUN --concurrency 1 2>&1 | grep -v VIRTUAL_ENV | tail -2
   fi
 fi
+if [ "$up" = 0 ] && [ -f "$S/extra-$L.sh" ]; then log "extra start"; bash "$S/extra-$L.sh" "$R" "$L"; log "extra done"; fi
 if [ "$up" = 0 ] && [ "$L" != C2 ] && [ "$NOCB" != 1 ]; then "$(dirname "$0")"/closedbook.sh $R $L; fi
 log "down"
 uv run ttdr down --recipe $R 2>&1 | grep -v VIRTUAL_ENV | tail -5
