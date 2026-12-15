@@ -19,7 +19,7 @@ def one(p, n=256):
     return {"ttft": first - t, "decode_tps": (toks - 1) / (e - first) if toks > 1 else 0, "toks": toks, "wall": e - t}
 def busy(stop):
     import base64, glob, io, pypdfium2 as pdfium
-    pg = pdfium.PdfDocument(sorted(glob.glob("/home/raahem/tt-deep-research/data/corpus/unidoc/*.pdf"))[0])[0]
+    pg = pdfium.PdfDocument(sorted(glob.glob("data/corpus/unidoc/*.pdf"))[0])[0]
     b = io.BytesIO(); pg.render(scale=1.5).to_pil().save(b, "PNG"); img = base64.b64encode(b.getvalue()).decode()
     while not stop:
         try:

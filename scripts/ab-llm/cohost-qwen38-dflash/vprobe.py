@@ -1,6 +1,6 @@
 """vprobe.py OUT.json: the embedder and reranker on page images (QWEN3VL_COHOST_VISION=1)."""
 import base64, io, json, sys, glob, time, threading, httpx, pypdfium2 as pdfium
-pdfs = sorted(glob.glob("/home/raahem/tt-deep-research/data/corpus/unidoc/*.pdf"))[:8]
+pdfs = sorted(glob.glob("data/corpus/unidoc/*.pdf"))[:8]
 imgs, texts = [], []
 for p in pdfs:
     pg = pdfium.PdfDocument(p)[0]; b = io.BytesIO(); pg.render(scale=1.5).to_pil().save(b, "PNG")
