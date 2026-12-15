@@ -23,10 +23,33 @@ LAST = 65535
 
 
 def movable(recipe) -> dict:
-    """Models ttdr serves on a port of its choosing: a bundle of its own, no cohosts."""
+    """Models ttdr serves on a port of its choosing: a bundle of its own, or a cohost bundle's
+    host, whose members move with it (spans)."""
     served = recipe.served()
     cohosted = {c for m in served.values() for c in m.cohosts}
-    return {n: m for n, m in served.items() if m.bundle and not m.cohosts and n not in cohosted}
+    return {n: m for n, m in served.items() if m.bundle and n not in cohosted}
+
+
+def spans(recipe) -> dict[str, tuple[int, ...]]:
+    """Each cohost bundle's ports as offsets from its host's: one per member at the offset its
+    URL gives, then tt-model's status port one above the last."""
+    out = {}
+    for n, m in movable(recipe).items():
+        if not m.cohosts or not (base := urlparse(m.url).port):
+            continue
+        offs = {0} | {urlparse(recipe.models[c].url).port - base for c in m.cohosts}
+        out[MODEL + n] = (*sorted(offs), max(offs) + 1)
+    return out
+
+
+def members(recipe, chosen: dict[str, int]) -> dict[str, int]:
+    """Where each cohosted model listens once its host is on CHOSEN's port."""
+    out = {}
+    for n, m in movable(recipe).items():
+        if m.cohosts and (port := chosen.get(MODEL + n)) and (base := urlparse(m.url).port):
+            for c in m.cohosts:
+                out[MODEL + c] = port + urlparse(recipe.models[c].url).port - base
+    return out
 
 
 def defaults(recipe) -> dict[str, int]:
@@ -48,23 +71,37 @@ def free(port: int) -> bool:
 
 
 def assign(
-    wanted: dict[str, int], held: dict[str, int], is_free: Callable[[int], bool] | None = None
+    wanted: dict[str, int],
+    held: dict[str, int],
+    is_free: Callable[[int], bool] | None = None,
+    spans: dict[str, tuple[int, ...]] | None = None,
 ) -> dict[str, int]:
     """HELD (ports our running services hold) stay; every other service gets its WANTED
-    port, or the next one up that's free (IS_FREE, default free) and not given to another."""
+    port, or the next one up that's free (IS_FREE, default free) and not given to another.
+    A service with SPANS needs every port at those offsets from its own free as well."""
     is_free = is_free or free
-    taken = set(held.values())
+    spans = spans or {}
+
+    def span(name: str, port: int) -> list[int]:
+        return [port + o for o in spans.get(name, (0,))]
+
+    taken = {q for name, p in held.items() for q in span(name, p)}
     ports = {}
     for name, default in wanted.items():
         if name in held:
             ports[name] = held[name]
             continue
-        port = next((p for p in range(default, LAST + 1) if p not in taken and is_free(p)), None)
+        fits = (p for p in range(default, LAST + 1) if _fits(span(name, p), taken, is_free))
+        port = next(fits, None)
         if port is None:
             raise SystemExit(f"no free port for {name} from {default} up")
         ports[name] = port
-        taken.add(port)
+        taken.update(span(name, port))
     return ports
+
+
+def _fits(span: list[int], taken: set[int], is_free: Callable[[int], bool]) -> bool:
+    return all(q <= LAST and q not in taken and is_free(q) for q in span)
 
 
 def _moved(url: str | None, port: int | None) -> str | None:

@@ -230,6 +230,10 @@ def test_serve_hint_names_the_cohost_tt_model(tmp_path):
     log = tmp_path / "serve.log"
     log.write_text("LauncherError: runtime key(s) ['profiles'] are not valid for kind cohost\n")
     assert "cohost-mixed-groups" in stack.serve_hint(log)
+    log.write_text(
+        "LauncherError: runtime key(s) ['base_image', 'lock'] are not valid for kind cohost\n"
+    )
+    assert "tt-model-manager@main" in stack.serve_hint(log)
     log.write_text("some other failure\n")
     assert stack.serve_hint(log) is None
     assert stack.serve_hint(tmp_path / "missing.log") is None
