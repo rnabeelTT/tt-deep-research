@@ -918,3 +918,20 @@ p50 per job on the same suite for the first five arms: A 165 s, B 287 s, C 621 s
 Measured through `tt-model serve` (main): KV pool 1,048,576 tokens, 28.8 GiB DRAM per chip, the LLM holds 95 KiB L1 per core; cold boot 17 min (caches: tensors 49 GB, weights 34 GB, kernels 6 GB), warm 4 min. Decode 144 tok/s for one user (TTFT 113 ms), 538 across 8; a request takes about 3x as long while the embedder or reranker works (2.0 s idle, 6.6 s busy). Retrieval: the reranker puts the source page first 8/8, each page's text is nearest its own image 7/8, image embeddings are identical with the LLM busy or idle.
 
 **Recipes after this A/B.** `recipe.toml` (`cohost-qwen38-27b-dflash`) is Q2. Kept: `ornith-35b` (the previous default: three published bundles on their own chips, served with `tt` only), `cohost-ornith-35b` (the recipe behind the 2026-11 final runs), `inkling-2-mini-split`, `web-search-tavily`. Removed, being worse on this A/B or superseded: `cohost-ornith-122b` (E), `cohost-qwen38-27b` and `-vision` (B, text-only LLM), `cohost-gpt-oss-120b` (D, a local build), `llm-gpt-oss-20b`, `cohost-inkling-2-mini` (I1, equal to I2 and slowed by search); they remain in git history and on `experimental-recipes`.
+
+## Qwen3.8 with a 1M-token context: static YaRN does not pay its way on short work (2026-12-15)
+
+**Build** (`bundles/cohost-qwen38-dflash/tt-model-1m.yaml`, local only): the default's cohost bundle with static YaRN (factor 4 over 262,144 tokens, as Qwen documents for 1M), applied by a preload hook (`ttdr_qwen38_yarn:apply`) that swaps the rotary frequencies and folds the attention factor 0.1·ln 4 + 1 = 1.139 into the q/k norms' rotary dims; `--max_model_len 1000000` (1,048,576 needs 65.5 GiB of KV, 63.75 fit). Warm boot 255 s, 0 compiles after capture. A needle in a haystack is found at 97K, 387K and 851K prompt tokens (12 s, 69 s, 240 s).
+
+**A/B against Q2** (the same recipe, suite and protocol as phase 2; the LLM bundle swapped for this build; blinded the same way, `data/judge/q2y-*`):
+
+| Arm | Run | FinanceBench | FRAMES | HLE | SimpleQA | UniDoc | Total (36) | DRB RACE | p50 per job | solo p50 | GPQA (30) | HLE closed (30) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Q2 | `20261215-151642` | 8 | 6 | 4 | 3 | 5 | 26 | 0.409 | 77 s | 42 s | 23 | 5 |
+| Q2Y (YaRN, 1M) | `20261215-211950` | 7 | 4 | 3 | 4 | 5 | 23 | 0.405 | 72 s | 51 s | 24 | 3 |
+
+RACE: Q2's reports were re-judged beside Q2Y's in one session (0.424 in its own); Q2Y − Q2 −0.004 [−0.030, +0.027]. Solo `20261215-214740`, closed-book `20261215-215311-b0`.
+
+- **No difference that clears the noise, and no gain.** Every paired 95% CI includes 0 (short answers −3: FRAMES −2 [−50%, 0], FinanceBench −1, HLE −1, SimpleQA +1; closed-book GPQA +1, HLE −2 [−16.7%, 0]). The point estimates lean against YaRN on the hardest items, as Qwen warns static YaRN can on short texts.
+- Of the three lost short answers, one asked which company a FinanceBench question meant instead of searching, and one (FRAMES) spent its only call, 14,870 tokens, thinking without a tool call or an answer (Q2 took 1,549 s on the same item).
+- **The default stays Q2.** The 1M build is only worth it for prompts above 262K tokens; `recipes/cohost-inkling-2-mini.toml` already serves that case with published bundles. Publishing the 1M build as an opt-in recipe needs its base image rebuilt from the Dockerfile (the prototype was built from the published image).
