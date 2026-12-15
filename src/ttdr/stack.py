@@ -58,13 +58,16 @@ PORT_ENV = {
 DATA = ("qdrant", "searxng", "redis")  # started by the app's depends_on
 UI_SERVICES = {"ui", "deepagents", "ui-deepagents"}  # the two web UIs and Deep Agents' API for one
 AIQ_SERVICES = {"aiq", "ui"}  # AI-Q's harness: opt in with features.aiq
-COHOST_TT_MODEL = "git+https://github.com/tenstorrent/tt-model-manager@raahem/cohost-mixed-groups"
+TT_MODEL_GIT = "git+https://github.com/tenstorrent/tt-model-manager"
+COHOST_TT_MODEL = f"{TT_MODEL_GIT}@main"
+"""tt-model for the published cohost bundles (runtime base_image, tt_cohost, packages, lock)."""
+PROFILES_TT_MODEL = f"{TT_MODEL_GIT}@raahem/cohost-mixed-groups"
+"""tt-model for the older cohost bundles whose runtime lists profiles (Ornith-122B, Qwen3.8-27B)."""
 INSTALL = {
     "docker": "install Docker Engine with the Compose plugin (https://docs.docker.com/engine/install/)",
     "git": "install git (needed once to clone AI-Q into external/aiq)",
     "tt": "install the Tenstorrent CLI, tt >= 1.2.1 (`tt self update --yes` if already installed)",
-    "tt-model": f"cohost bundles need tt-model with mixed cohost groups: "
-    f"`uv tool install --force {COHOST_TT_MODEL}`",
+    "tt-model": f"cohost bundles need tt-model from main: `uv tool install --force {COHOST_TT_MODEL}`",
     "hf": "`uv tool install huggingface_hub` (for the recipe's prefetch snapshots)",
 }
 
@@ -146,12 +149,18 @@ def device_ids(chips: str) -> str:
 
 
 def serve_hint(log: Path) -> str | None:
-    """What to do about a failed serve the log explains: a tt-model without mixed cohost
-    groups names the bundle's runtime keys as invalid (both builds call themselves 0.1.0)."""
+    """What to do about a failed serve the log explains: a tt-model that doesn't know the
+    bundle's cohost runtime names its keys as invalid (every build calls itself 0.1.0). Bundles
+    whose runtime lists profiles need the mixed-groups branch; the published ones need main."""
     text = log.read_text(errors="replace") if log.exists() else ""
-    if "not valid for kind cohost" in text:
-        return INSTALL["tt-model"]
-    return None
+    if "not valid for kind cohost" not in text:
+        return None
+    if "'profiles'" in text:
+        return (
+            "this cohost bundle needs tt-model with runtime profiles: "
+            f"`uv tool install --force {PROFILES_TT_MODEL}`"
+        )
+    return INSTALL["tt-model"]
 
 
 def serve_command(m: Model) -> list[str]:
