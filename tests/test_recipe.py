@@ -202,6 +202,7 @@ def test_up_says_when_docker_or_the_model_cache_is_out_of_reach(monkeypatch, tmp
 def test_recipes_resolve_by_name_or_path(monkeypatch):
     monkeypatch.chdir(ROOT)
     monkeypatch.delenv("TTDR_RECIPE", raising=False)
+    monkeypatch.setattr(recipe, "started", lambda: None)  # not this checkout's .env
     assert recipe.resolve(None) == Path("recipe.toml")
     assert recipe.resolve("default") == Path("recipe.toml")
     assert recipe.resolve(recipe.DEFAULT_NAME) == Path("recipe.toml")
@@ -249,3 +250,27 @@ def test_cohost_bundle_refuses_serve_args(tmp_path):
     )
     with pytest.raises(ValidationError, match="cohost bundle, which takes no serve_args"):
         recipe.load(path)
+
+
+def test_commands_use_the_recipe_the_app_was_started_with(monkeypatch, tmp_path):
+    """`ttdr up --recipe X` records X in .env: research, health and down use it after that, and
+    `ttdr up` without --recipe still means the default."""
+    from typer.testing import CliRunner
+
+    from ttdr import cli, stack
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TTDR_RECIPE", raising=False)
+    assert recipe.started() is None and recipe.resolve(None) == Path("recipe.toml")
+    (tmp_path / ".env").write_text("KEY=1\nTTDR_RECIPE=recipes/ornith-35b.toml\n")
+    assert recipe.started() == "recipes/ornith-35b.toml"
+    assert recipe.resolve(None) == Path("recipes/ornith-35b.toml")
+    monkeypatch.setenv("TTDR_RECIPE", "recipes/inkling-2-mini-split.toml")  # the environment wins
+    assert recipe.resolve(None) == Path("recipes/inkling-2-mini-split.toml")
+    monkeypatch.delenv("TTDR_RECIPE")
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setattr(recipe, "started", lambda: "recipes/ornith-35b.toml")
+    started = []
+    monkeypatch.setattr(stack, "up", lambda r, b, log, path: started.append(path) or ({}, {}))
+    CliRunner().invoke(cli.app, ["up"])
+    assert started == [Path("recipe.toml")]

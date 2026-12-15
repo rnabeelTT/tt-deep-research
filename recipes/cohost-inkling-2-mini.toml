@@ -1,0 +1,22 @@
+extends = "../recipe.toml"
+description = "Long documents: Inkling-2-Mini (reads page images), the embedder and the reranker as one bundle on all four chips, with a 1M-token context per conversation (the default: 262K). Best for one research job at a time: generation slows to a crawl while search runs, and a 1M-token prompt holds up search for about 10 minutes. Answers about as well as the default"
+
+# Inkling-2-Mini cohosted with the embedder and reranker on all four chips, one bundle
+# (journal:cohost-ink:0022; docs/LOG.md 2026-12-15: 26 of 36 short answers, RACE 0.371). Against recipes/inkling-2-mini-split.toml (Inkling on two chips, the
+# embedder and reranker on one each):
+#   + 1,048,576-token context (split: 491,520), KV pool 1,146,304 tokens, 16 sequences
+#   + faster decode while search is idle: 151 tok/s for one user, 392 across 8 (split: 131, 285)
+#   - the three models take turns on the chips: Inkling decodes under 10 tok/s while the embedder or
+#     reranker works, and a 1M-token prefill holds search requests for about 10 minutes
+# Suits one research job at a time and long documents; the split suits several jobs at once.
+# Its chat template takes the reasoning effort (0.9 by default, "none" off); sampling as its card:
+# temperature 1, top_p 1 (below 1 samples on the host, slower), top_k up to 32 on the device.
+[models.ornith]
+bundle = "raahemnabeel/cohost-inkling-2-mini-qwen3vl"
+profile = "vision"   # 16 seqs x 1,048,576, KV pool 1,146,304 tokens (journal:cohost-ink:0022)
+model = "thinkingmachines/Inkling-2-Mini"
+sampling = { temperature = 1.0, top_p = 1.0, top_k = 32 }
+reasoning = "template_effort"
+serve_args = []
+chips = "0-3"
+cohosts = ["qwen3vl_embed", "reranker"]

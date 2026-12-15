@@ -248,9 +248,23 @@ DEFAULT_NAME = "cohost-qwen38-27b-dflash"
 """What `ttdr recipes` calls the default recipe; "default" also resolves to it."""
 
 
+def started() -> str | None:
+    """The recipe `ttdr up` last started the app with: TTDR_RECIPE in the .env it writes."""
+    try:
+        lines = Path(".env").read_text().splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key.strip() == "TTDR_RECIPE" and value.strip():
+            return value.strip()
+    return None
+
+
 def resolve(name: str | Path | None = None) -> Path:
-    """A recipe path from a path, a name in recipes/ ("ornith-35b"), or "default" (DEFAULT_NAME)."""
-    name = str(name or os.environ.get("TTDR_RECIPE") or DEFAULT)
+    """A recipe path from a path, a name in recipes/ ("ornith-35b"), or "default" (DEFAULT_NAME).
+    Without one: $TTDR_RECIPE, else the recipe the app was last started with, else the default."""
+    name = str(name or os.environ.get("TTDR_RECIPE") or started() or DEFAULT)
     if name in ("default", DEFAULT_NAME):
         return Path(DEFAULT)
     named = Path("recipes") / f"{name}.toml"

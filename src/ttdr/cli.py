@@ -1,6 +1,7 @@
 import asyncio
 import getpass
 import json
+import os
 import socket
 from dataclasses import asdict
 from pathlib import Path
@@ -74,6 +75,8 @@ def up_cmd(
     """Serve the recipe's models, start data services and the app, and check every endpoint."""
     from ttdr import progress, stack
 
+    # Without --recipe, the default: not the recipe the app last ran (what other commands use).
+    recipe_path = recipe_path or Path(os.environ.get("TTDR_RECIPE") or recipe.DEFAULT)
     r = recipe.load(recipe_path, moved=False)
     if aiq:
         r = r.model_copy(update={"features": r.features.model_copy(update={"aiq": True})})

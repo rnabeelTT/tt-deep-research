@@ -64,10 +64,11 @@ Which recipe (`uv run ttdr recipes` lists them; `ttdr up --recipe <name>` serves
 | default (`cohost-qwen38-27b-dflash`) | Most uses: the best reports and the fastest research, page images read by the LLM; up to 8 conversations at once |
 | `ornith-35b` | Many users at once (32 conversations), or a stack where search never slows the LLM |
 | `inkling-2-mini-split` | The most short factual answers right (27 of 36 against 26) and a 491K context, when 10x the time per question is acceptable |
+| `cohost-inkling-2-mini` | Long documents: a 1M-token context per conversation (the default: 262K), one research job at a time; Inkling-2-Mini answers about as well as the default but slows to a crawl while search runs |
 | `cohost-ornith-35b` | Reproducing the final benchmark numbers below |
 | `web-search-tavily` | The default with Tavily web search instead of SearXNG (no rate-limit lockouts); needs `TAVILY_API_KEY` |
 
-To switch, stop the running models first (`uv run ttdr down --recipe <the recipe now serving>`), then `ttdr up` with the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
+To switch, stop the running one first (`uv run ttdr down`: commands without `--recipe` use the recipe the app was started with), then `ttdr up --recipe` the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
 
 | Layer | What |
 |---|---|
