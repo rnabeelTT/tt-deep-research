@@ -207,6 +207,90 @@ def test_up_stops_at_a_failed_start_and_shows_its_log(monkeypatch, tmp_path, cap
     assert "container exited" in shown  # the end of its log
 
 
+BOOT = """\
+2026-12-15 20:13:51.734 | info     |          Device | Opening user mode device driver (tt_cluster.cpp:235)
+2026-12-15 20:13:52,913 tt_cohost INFO cohost mesh P150x4 open: 4 devices
+2026-12-15 20:14:12,472 tt_cohost INFO cohost: embed load_model: loaded
+2026-12-15 20:14:12,473 tt_cohost INFO cohost: rerank load_model: loaded
+2026-12-15 20:16:20,338 tt_cohost INFO cohost: qwen38 load_model: +11.74 GiB/chip DRAM (total 20.30); L1 held 94.1 KiB/core
+2026-12-15 20:18:43,171 tt_cohost INFO cohost: embed compiled
+2026-12-15 20:24:45,747 tt_cohost INFO cohost: rerank compiled
+2026-12-15 20:24:45,749 tt_cohost INFO cohost: qwen38 compiled
+2026-12-15 20:25:18,339 tt_cohost INFO cohost: qwen38 traces captured
+2026-12-15 20:25:23,431 tt_cohost INFO cohost: embed traces captured
+2026-12-15 20:25:23,440 tt_cohost INFO cohost: rerank traces captured
+2026-12-15 20:25:28,211 tt_cohost INFO cohost: embed ready on port 20005
+2026-12-15 20:25:40,216 tt_cohost INFO cohost: qwen38 ready on port 20000
+cohost: all members ready
+"""
+"""The default bundle's boot, as its container logs it (trimmed: tests/test_boot.py)."""
+
+
+def _cohost_fakes(monkeypatch, tmp_path, boot_log: str):
+    """The default recipe's one cohost bundle, its container's log arriving a line a tick;
+    every model answers once the log is out."""
+    stack, _, names = _serve_fakes(monkeypatch, tmp_path)
+    lines = boot_log.splitlines()
+    followed = []
+
+    class Dripping:
+        def __init__(self, path):
+            self.path = path
+            path.write_text(boot_log)
+
+        def lines(self):
+            return [lines.pop(0)] if lines else []
+
+    def follow(bundle, path):
+        followed.append(bundle)
+        return type("Docker", (), {"terminate": lambda self: followed.append("stopped")})(), Dripping(path)
+
+    async def health_run(_recipe):
+        return [type("C", (), {"name": n, "ok": followed and not lines})() for n in names]
+
+    monkeypatch.setattr(stack.progress.console, "width", 200)  # a line per row, unwrapped
+    monkeypatch.setattr(stack, "_running_bundles", lambda: {RECIPE.llm.bundle})
+    monkeypatch.setattr(stack, "_follow", follow)
+    monkeypatch.setattr(stack.health, "run", health_run)
+    return stack, followed
+
+
+def test_up_shows_each_cohosted_model_at_its_own_stage(monkeypatch, tmp_path, capsys):
+    """One bundle serves three models: each gets a row, and (no terminal) a plain line per stage
+    its container's log shows it reach, then ✓."""
+    stack, followed = _cohost_fakes(monkeypatch, tmp_path, BOOT)
+    stack.serve_models(RECIPE, lambda m: None)
+    shown = capsys.readouterr().err
+    assert f"{RECIPE.llm.bundle} on chips 0-3: Qwen3.8-27B, Qwen3-VL-Embedding-8B, Qwen3-VL-Reranker-8B" in shown
+    rows = [line.split()[:2] for line in shown.splitlines() if line[:1] in "·✓"]
+    assert rows.index(["·", "Qwen3-VL-Embedding-8B"]) < rows.index(["✓", "Qwen3.8-27B"])
+    for model in ("Qwen3.8-27B", "Qwen3-VL-Embedding-8B", "Qwen3-VL-Reranker-8B"):
+        lines = [line for line in shown.splitlines() if line.split()[1:2] == [model]]
+        stages = [line.split(" · ")[1].rsplit("  ", 1)[0] for line in lines if line.startswith("·")]
+        assert stages[-5:] == ["loading weights", "compiling", "capturing traces", "starting its server", "server up"]
+        assert lines[-1].startswith("✓") and "chips 0-3 · ready" in lines[-1]
+    assert "20.3 GiB/chip" in shown  # the group's DRAM, on its host's row
+    assert followed == [RECIPE.llm.bundle, "stopped"]  # one docker logs, ended with the wait
+
+
+def test_up_shows_the_boot_log_of_a_container_that_exits(monkeypatch, tmp_path, capsys):
+    stack, _ = _cohost_fakes(monkeypatch, tmp_path, BOOT.split("cohost: rerank")[0] + "TT_THROW out of memory\n")
+    listings = iter([{RECIPE.llm.bundle}] * 3)
+    monkeypatch.setattr(stack, "_running_bundles", lambda: next(listings, set()))
+
+    async def nothing_answers(_recipe):
+        return []
+
+    monkeypatch.setattr(stack.health, "run", nothing_answers)
+    with pytest.raises(SystemExit) as err:
+        stack.serve_models(RECIPE, lambda m: None)
+    assert err.value.code == 1
+    shown = capsys.readouterr().err
+    assert "✗ Qwen3-VL-Reranker-8B" in shown and "container exited while" in shown
+    assert f"`tt model logs {RECIPE.llm.bundle}`" in shown
+    assert "boot-ornith.log" in shown and "TT_THROW out of memory" in shown  # the end of its log
+
+
 def test_instructed_embedder_sends_the_instruction_with_queries_only():
     bodies = []
 
@@ -292,6 +376,7 @@ def test_up_stops_waiting_when_a_loading_container_exits(monkeypatch):
     monkeypatch.setattr(stack.health, "run", nothing_answers)
     listings = iter([{m.bundle for m in shown.values()}, set()])
     monkeypatch.setattr(stack, "_running_bundles", lambda: next(listings, set()))
+    monkeypatch.setattr(stack, "_follow", lambda *a: None)  # no docker logs in tests
     with pytest.raises(SystemExit):
         stack._watch(r, shown, {}, {}, timeout_s=1800)
-    assert next(clock) < 100  # three checks, not 1,800 s of them
+    assert next(clock) < 600  # a few checks (the fake clock moves on every read), not 1,800 s of them

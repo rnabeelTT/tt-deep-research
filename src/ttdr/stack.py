@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ttdr import aiq_config, health, ports, progress
+from ttdr import aiq_config, boot, health, ports, progress
 from ttdr.recipe import Model, Recipe
 
 TEMPLATE_DIR = "ttdr"
@@ -226,6 +226,11 @@ def serve_models(recipe: Recipe, log, timeout_s: float = 1800, name: str = "") -
             f"5-20 min to load (the first boot is the longest) · logs in "
             f"{progress.shown(LOGS)}"
         )
+    for _, m in todo:
+        if m.cohosts:
+            where = f" on chips {m.chips}" if m.chips else ""
+            names = [short(m)] + [short(served[c]) for c in m.cohosts if c in served]
+            progress.note(f"{m.bundle}{where}: {', '.join(names)} in one container")
     if not pinned:  # tt picks the chips: one model at a time, largest first, for a stable order
         for _, m in todo:
             _run(serve_command(m), log)
@@ -250,65 +255,111 @@ def _start_together(todo: list[tuple[str, Model]]) -> dict[str, tuple[subprocess
     return starts
 
 
+def short(m: Model) -> str:
+    """A model as rows and notes name it: Qwen/Qwen3.8-27B -> Qwen3.8-27B."""
+    return m.model.split("/")[-1]
+
+
 def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s: float) -> None:
-    """A row per model until each answers: starting (downloading, starting its container),
-    loading, then ✓ with how long it took. A start that fails stops the wait and shows its log."""
-    labels = {n: m.model.split("/")[-1] for n, m in shown.items()}
-    chips = {n: f"chips {m.chips}" if m.chips else "" for n, m in shown.items()}
-    chips = {n: c.ljust(max(map(len, chips.values()))) for n, c in chips.items()}  # stages line up
+    """A row per model, a cohost bundle's members included, until each answers: the stage its
+    bundle's logs show (ttdr.boot: downloading, the container, loading weights, compiling,
+    capturing traces, its server), then ✓ with how long it took. A row whose logs say nothing
+    known stays at its last stage. A start that fails, or a container that exits, stops the wait
+    and shows the end of its log."""
+    served = recipe.served()
+    groups = {n: [n, *(c for c in m.cohosts if c in served)] for n, m in shown.items()}
+    host = {r: n for n, rows in groups.items() for r in rows}
+    models = {r: served.get(r) or shown[r] for r in host}
+    chips = {r: f"chips {shown[n].chips}" if shown[n].chips else "" for r, n in host.items()}
+    chips = {r: c.ljust(max(map(len, chips.values()))) for r, c in chips.items()}  # stages line up
+    boots = {
+        n: boot.Boot({r: [r, models[r].kind, short(models[r])] for r in rows})
+        for n, rows in groups.items()
+    }
+    serving = {n: _Tail(path) for n, (_, path) in starts.items()}  # tt serve's output
+    follows: dict[str, tuple[subprocess.Popen, _Tail]] = {}  # each container's log, once it runs
     began, checked = time.time(), 0.0
     loading = {n: began for n in shown if n not in starts}  # when each began to load: its downloads done
-    seen: set[str] = set()  # models whose container has been running
+    seen: set[str] = set()  # bundles whose container has been running
     exited: set[str] = set()
-    with progress.Board(labels) as board:
-        for n in shown:
-            stage = "already serving" if up.get(n) else "starting" if n in starts else "loading"
-            board.set(n, detail=" · ".join(filter(None, [chips[n], stage])))
-            if up.get(n):
-                board.set(n, state="done")
-        def overdue(n: str) -> bool:
-            now = time.time()
-            return now - loading[n] > timeout_s if n in loading else now - began > DOWNLOAD_S
 
-        while any(board.state(n) == "running" and not overdue(n) for n in shown):
-            for n, (proc, _) in starts.items():
-                if board.state(n) == "running" and n not in loading and proc.poll() is not None:
-                    if proc.returncode:
-                        board.set(n, state="failed")
-                    else:
-                        loading[n] = time.time()
-                        board.set(n, detail=" · ".join(filter(None, [chips[n], "loading"])))
-            if any(board.state(n) == "failed" for n in shown):
-                break
-            if time.time() - checked > 10:
-                checked = time.time()
-                answering = {c.name.split(" ")[0] for c in asyncio.run(health.run(recipe)) if c.ok}
-                for n in answering & set(shown):
-                    if board.state(n) == "running":
-                        board.set(n, detail=chips[n], state="done")
-                # a detached container that exits while loading would otherwise hold the wait to its timeout
-                running = _running_bundles()
-                for n, m in shown.items():
-                    if board.state(n) != "running" or not m.bundle:
-                        continue
-                    if is_running(m.bundle, running):
-                        seen.add(n)
-                    elif n in seen:
-                        board.set(n, detail=" · ".join(filter(None, [chips[n], "container exited"])), state="failed")
-                        exited.add(n)
-            time.sleep(1)
-        failed = [n for n in shown if board.state(n) == "failed"]
-        late = [n for n in shown if board.state(n) == "running"]
-        for n in late:
-            board.set(n, state="failed")
+    def running(n: str) -> list[str]:
+        return [r for r in groups[n] if board.state(r) == "running"]
+
+    def show(n: str) -> None:
+        b = boots[n]
+        for r in running(n):
+            extra = b.detail[r] or (b.dram if r == n else "")  # the group's DRAM on its host's row
+            board.set(r, detail=chips[r], stage=b.at(r), extra=extra)
+
+    def overdue(r: str) -> bool:
+        n, now = host[r], time.time()
+        return now - loading[n] > timeout_s if n in loading else now - began > DOWNLOAD_S
+
+    with progress.Board({r: short(m) for r, m in models.items()}) as board:
+        try:
+            for n in shown:
+                for r in groups[n]:
+                    if up.get(r):
+                        board.set(r, detail=chips[r], extra="already serving", state="done")
+                if n not in starts:
+                    boots[n].reach("booting")
+                show(n)
+            while any(board.state(r) == "running" and not overdue(r) for r in host):
+                for n, (proc, _) in starts.items():
+                    if n not in loading and proc.poll() is not None:
+                        if proc.returncode:
+                            for r in running(n):
+                                board.set(r, state="failed")
+                        else:
+                            loading[n] = time.time()
+                            boots[n].reach("booting")
+                if any(board.state(r) == "failed" for r in host):
+                    break
+                for n in shown:
+                    for log in (serving.get(n), follows.get(n, (None, None))[1]):
+                        for line in log.lines() if log else []:
+                            boots[n].feed(line)
+                    show(n)
+                if time.time() - checked > 10:
+                    checked = time.time()
+                    answering = {c.name.split(" ")[0] for c in asyncio.run(health.run(recipe)) if c.ok}
+                    for r in answering & set(host):
+                        if board.state(r) == "running":
+                            board.set(r, detail=chips[r], extra="ready", state="done")
+                    # a detached container that exits while loading would otherwise hold the wait to its timeout
+                    listed = _running_bundles()
+                    for n, m in shown.items():
+                        if not running(n) or not m.bundle:
+                            continue
+                        if is_running(m.bundle, listed):
+                            seen.add(n)
+                            if n not in follows and (found := _follow(m.bundle, LOGS / f"boot-{n}.log")):
+                                follows[n] = found
+                        elif n in seen:
+                            for r in running(n):
+                                board.set(r, extra=f"container exited while {boots[n].at(r)}", state="failed")
+                            exited.add(n)
+                time.sleep(1)
+            failed = [n for n in shown if any(board.state(r) == "failed" for r in groups[n])]
+            late = [n for n in shown if running(n)]
+            for n in late:
+                for r in running(n):
+                    board.set(r, state="failed")
+        finally:
+            for proc, _ in follows.values():
+                proc.terminate()
     for n in failed:
         if n in exited:
             progress.pointer(
-                f"{labels[n]}: its container exited while loading; "
+                f"{short(shown[n])}: its container exited while loading; "
                 f"`tt model logs {shown[n].bundle}`"
             )
+            if n in follows and follows[n][1].path.stat().st_size:
+                progress.pointer(f"the end of {progress.shown(follows[n][1].path)}:")
+                progress.tail(follows[n][1].path)
             continue
-        progress.pointer(f"{labels[n]} did not start; the end of {progress.shown(starts[n][1])}:")
+        progress.pointer(f"{short(shown[n])} did not start; the end of {progress.shown(starts[n][1])}:")
         progress.tail(starts[n][1])
     if failed:
         raise SystemExit(1)
@@ -525,8 +576,8 @@ def is_running(bundle: str, running: set[str]) -> bool:
     return bool(name) and name in {r.rsplit("/", 1)[-1] for r in running}
 
 
-def _running_bundles() -> set[str]:
-    """The bundles tt-model is serving, read off its containers' labels."""
+def _containers() -> dict[str, str]:
+    """tt-model's running containers, {bundle: container id}, read off their labels."""
     label = "org.tenstorrent.tt-model"
     listed = subprocess.run(
         [
@@ -535,10 +586,48 @@ def _running_bundles() -> set[str]:
             "--filter",
             f"label={label}",
             "--format",
-            f'{{{{.Label "{label}.repo"}}}}',
+            f'{{{{.Label "{label}.repo"}}}} {{{{.ID}}}}',
         ],
         capture_output=True,
         text=True,
         check=False,
     )
-    return set(listed.stdout.split())
+    pairs = (line.split() for line in listed.stdout.splitlines())
+    return {p[0]: p[1] for p in pairs if len(p) == 2}
+
+
+def _running_bundles() -> set[str]:
+    """The bundles tt-model is serving."""
+    return set(_containers())
+
+
+def _follow(bundle: str, path: Path) -> tuple[subprocess.Popen, "_Tail"] | None:
+    """The boot log of BUNDLE's container, followed into PATH (`docker logs --follow`) and
+    read as it grows; None when no container of it runs."""
+    found = [c for repo, c in _containers().items() if is_running(bundle, {repo})]
+    if not found:
+        return None
+    with path.open("w") as out:
+        proc = subprocess.Popen(
+            ["docker", "logs", "--follow", found[0]], stdout=out, stderr=subprocess.STDOUT
+        )
+    return proc, _Tail(path)
+
+
+class _Tail:
+    """The lines a growing log has gained since the last call. tqdm's carriage-return
+    repaints count as lines; a partial last line waits for its end."""
+
+    def __init__(self, path: Path):
+        self.path, self.at, self.rest = path, 0, b""
+
+    def lines(self) -> list[str]:
+        try:
+            with self.path.open("rb") as f:
+                f.seek(self.at)
+                data = f.read()
+        except OSError:
+            return []
+        self.at += len(data)
+        *lines, self.rest = re.split(rb"\r\n|\r|\n", self.rest + data)
+        return [line.decode(errors="replace") for line in lines]
