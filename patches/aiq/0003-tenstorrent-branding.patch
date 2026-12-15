@@ -511,7 +511,7 @@ index bdda169..7e0517c 100644
  ]
  
 -const DOCS_URL = 'https://github.com/NVIDIA-AI-Blueprints/aiq/tree/develop/docs'
-+const DOCS_URL = 'https://docs.tenstorrent.com'
++const DOCS_URL = 'https://github.com/rnabeelTT/tt-deep-research'
  
  const AppearanceThemeControl: FC = () => {
    const theme = useLayoutStore((s) => s.theme)
