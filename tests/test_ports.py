@@ -21,9 +21,44 @@ def test_defaults_are_the_recipes_ports_and_the_apps(raw):
     assert wanted[ports.MODEL + raw.roles["llm"]] == 8000
 
 
-def test_cohost_bundles_keep_their_ports():
-    r = recipe.load(ROOT / "recipes/cohost-ornith-35b.toml", moved=False)
-    assert not [n for n in ports.defaults(r) if n.startswith(ports.MODEL)]
+@pytest.fixture
+def cohost():
+    return recipe.load(ROOT / "recipes/cohost-ornith-35b.toml", moved=False)
+
+
+def test_a_cohost_bundle_spans_its_members_and_status_port(cohost):
+    host = ports.MODEL + cohost.roles["llm"]
+    assert [n for n in ports.defaults(cohost) if n.startswith(ports.MODEL)] == [host]
+    assert ports.spans(cohost) == {host: (0, 4, 5, 6)}  # LLM, reranker, embedder, status
+    assert ports.members(cohost, {host: 8010}) == {
+        ports.MODEL + "reranker": 8014,
+        ports.MODEL + "qwen3vl_embed": 8015,
+    }
+
+
+def test_a_span_moves_past_every_taken_port_and_blocks_the_ports_it_covers():
+    taken = {8005}
+    chosen = ports.assign(
+        {"model:llm": 8000, "other": 8006}, {}, lambda p: p not in taken, {"model:llm": (0, 5, 6)}
+    )
+    assert chosen == {"model:llm": 8001, "other": 8008}  # 8001+5 and 8001+6 are the span's
+
+
+def test_place_moves_a_cohost_bundle_another_program_holds_as_one(cohost, monkeypatch):
+    llm = cohost.roles["llm"]
+    monkeypatch.setattr(stack, "_running", lambda: set())
+    monkeypatch.setattr(stack.health, "run", _answering())
+    monkeypatch.setattr(ports, "free", lambda p: p != 8000)  # another program's, as tt-studio's
+    placed, chosen = stack.place(cohost)
+    assert chosen[ports.MODEL + llm] == 8001
+    assert placed.models[llm].url == "http://localhost:8001/v1"
+    assert placed.models["qwen3vl_embed"].url == "http://localhost:8006/v1"
+    assert placed.models["reranker"].url == "http://localhost:8005/v1"
+    assert (
+        recipe.load(ROOT / "recipes/cohost-ornith-35b.toml")
+        .models["reranker"]
+        .url.endswith(":8005/v1")
+    )
 
 
 def test_a_taken_port_moves_to_the_next_free_one_and_ports_never_collide():

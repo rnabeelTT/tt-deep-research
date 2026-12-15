@@ -413,10 +413,11 @@ def held(recipe: Recipe, last: dict[str, int]) -> dict[str, int]:
 def place(recipe: Recipe) -> tuple[Recipe, dict[str, int]]:
     """RECIPE (with its own ports) on ports free for it, recorded for every later load."""
     wanted = ports.defaults(recipe)
-    chosen = ports.assign(wanted, held(recipe, ports.read()))
+    chosen = ports.assign(wanted, held(recipe, ports.read()), spans=ports.spans(recipe))
+    chosen |= ports.members(recipe, chosen)  # a cohost bundle's members move with their host
     ports.write(chosen)
     for name, port in chosen.items():
-        if port != wanted[name]:
+        if name in wanted and port != wanted[name]:
             progress.note(f"{name}: port {wanted[name]} is taken, using {port}")
     return ports.apply(recipe, chosen), chosen
 
