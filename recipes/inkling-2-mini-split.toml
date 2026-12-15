@@ -2,7 +2,7 @@ extends = "../recipe.toml"
 description = "Inkling-2-Mini on chips 0-1, embedder 2, reranker 3 (published bundles): 491K context, 131 tok/s for one user, 285 across 8, unaffected by search; reads page images"
 
 # Inkling-2-Mini's published bundle on two chips, beside the standalone embedder (chip 2) and
-# reranker (chip 3), the same layout as recipe.toml. Against recipes/cohost-inkling-2-mini.toml:
+# reranker (chip 3), the layout of recipes/ornith-35b.toml. Against its cohost bundle (raahemnabeel/cohost-inkling-2-mini-qwen3vl):
 #   + search never slows generation: each model has its own chips
 #   + published bundles only (raahemnabeel/inkling-2-mini, qwen3-vl-embedding-8b, qwen3-vl-reranker-8b)
 #   - 491,520-token context (cohost: 1,048,576), 16 sequences sharing it
@@ -16,4 +16,5 @@ sampling = { temperature = 1.0, top_p = 1.0, top_k = 32 }
 reasoning = "template_effort"
 serve_args = []
 chips = "0-1"
+cohosts = []
 max_state_tokens = 8192

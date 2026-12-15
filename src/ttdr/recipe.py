@@ -244,12 +244,12 @@ def _read(path: Path) -> dict:
 
 
 DEFAULT = "recipe.toml"
-DEFAULT_NAME = "ornith-35b"
+DEFAULT_NAME = "cohost-qwen38-27b-dflash"
 """What `ttdr recipes` calls the default recipe; "default" also resolves to it."""
 
 
 def resolve(name: str | Path | None = None) -> Path:
-    """A recipe path from a path, a name in recipes/ ("ornith-122b"), or "default" (DEFAULT_NAME)."""
+    """A recipe path from a path, a name in recipes/ ("ornith-35b"), or "default" (DEFAULT_NAME)."""
     name = str(name or os.environ.get("TTDR_RECIPE") or DEFAULT)
     if name in ("default", DEFAULT_NAME):
         return Path(DEFAULT)

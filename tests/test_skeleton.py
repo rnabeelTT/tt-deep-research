@@ -9,16 +9,20 @@ from ttdr import health, recipe
 from ttdr.clients import client, connect
 
 RECIPE = recipe.load(Path(__file__).parents[1] / "recipe.toml")
+SPLIT = recipe.load(Path(__file__).parents[1] / "recipes/ornith-35b.toml")
+"""Three bundles on their own chips, served with tt (the default until 2026-12)."""
 
 
 def _mock(handler) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-def test_default_recipe_serves_the_three_models_on_separate_chips():
-    assert RECIPE.llm.profile == "p300"
+def test_default_recipe_serves_one_cohost_bundle_and_split_serves_three():
     assert list(RECIPE.served()) == ["ornith", "qwen3vl_embed", "reranker"]
-    assert RECIPE.decide == RECIPE.llm and RECIPE.embed.vision
+    assert RECIPE.llm.cohosts == ["qwen3vl_embed", "reranker"] and RECIPE.llm.chips == "0-3"
+    assert RECIPE.decide == RECIPE.llm and RECIPE.embed.vision and RECIPE.llm.vision
+    assert SPLIT.llm.profile == "p300"
+    assert list(SPLIT.served()) == ["ornith", "qwen3vl_embed", "reranker"]
 
 
 def test_embedder_calls_endpoint_from_recipe():
@@ -88,7 +92,7 @@ def test_llm_applies_recipe_sampling_and_request_overrides(gpt_oss):
 def test_up_serves_models_from_the_recipe():
     from ttdr.stack import serve_command
 
-    assert serve_command(RECIPE.llm) == [
+    assert serve_command(SPLIT.llm) == [
         "tt",
         "serve",
         "raahemnabeel/ornith-1.5-35b-a3b",
@@ -104,10 +108,10 @@ def test_up_serves_models_from_the_recipe():
         "--max-num-batched-tokens",
         "262144",
     ]
-    assert serve_command(RECIPE.embed)[-2:] == ["--device-id", "2"]
-    templated = RECIPE.llm.model_copy(update={"chat_template": "configs/mine.jinja"})
+    assert serve_command(SPLIT.embed)[-2:] == ["--device-id", "2"]
+    templated = SPLIT.llm.model_copy(update={"chat_template": "configs/mine.jinja"})
     assert serve_command(templated)[-4:-2] == ["--chat-template", "/hf/ttdr/mine.jinja"]
-    unpinned = RECIPE.embed.model_copy(update={"chips": None})
+    unpinned = SPLIT.embed.model_copy(update={"chips": None})
     assert serve_command(unpinned)[-3:] == ["--port", "8005", "--detach"]
 
 
@@ -156,7 +160,7 @@ def test_up_starts_pinned_models_together_and_waits_for_all(monkeypatch, tmp_pat
     """Every model has its chips, so all three serves run at once (none waits on another),
     each logging to its own file; then ttdr up waits until each answers."""
     stack, events, names = _serve_fakes(monkeypatch, tmp_path)
-    stack.serve_models(RECIPE, lambda m: None)
+    stack.serve_models(SPLIT, lambda m: None)
     assert [e.split()[0] for e in events[:3]] == ["start"] * 3  # all started before any polled
     assert all((tmp_path / "data/logs" / f"serve-{n}.log").exists() for n in names)
 
@@ -164,7 +168,7 @@ def test_up_starts_pinned_models_together_and_waits_for_all(monkeypatch, tmp_pat
 def test_up_stops_at_a_failed_start_and_shows_its_log(monkeypatch, tmp_path, capsys):
     stack, _, _ = _serve_fakes(monkeypatch, tmp_path, returncode=1)
     with pytest.raises(SystemExit) as err:
-        stack.serve_models(RECIPE, lambda m: None)
+        stack.serve_models(SPLIT, lambda m: None)
     assert err.value.code == 1
     shown = capsys.readouterr().err
     assert "✗ Ornith-1.5-35B-A3B" in shown and "did not start" in shown

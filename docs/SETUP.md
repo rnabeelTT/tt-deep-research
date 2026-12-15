@@ -15,7 +15,15 @@ uv sync && uv run ttdr up
 
 ## Serve the models
 
-tt assigns chips itself, so start the models one at a time, largest first. All three are community bundles, which is why each command needs `--yes`.
+The default recipe serves one cohost bundle with tt-model (from main): Qwen3.8-27B with DFlash2 on port 8000, the embedder on 8005 and the reranker on 8004, all on chips 0–3. `ttdr up` runs:
+
+```bash
+tt-model serve raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl --port 8000 --detach --device-id 0,1,2,3 --profile vision
+```
+
+The first boot takes about 17 minutes while it fills its caches (about 90 GB: tensors, weights, kernels), later ones about 4. `tt-model stop raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl` stops it.
+
+`recipes/ornith-35b.toml` (the previous default) serves three bundles with tt instead. tt assigns chips itself, so start the models one at a time, largest first. All three are community bundles, which is why each command needs `--yes`.
 
 | Port | Model | Bundle | Chips |
 |---|---|---|---|
@@ -29,11 +37,11 @@ tt serve raahemnabeel/qwen3-vl-embedding-8b --yes --port 8005
 tt serve raahemnabeel/qwen3-vl-reranker-8b --yes --port 8004
 ```
 
-Ornith takes about 10 minutes from a first pull (4–5 cached). The claim checker (`verify`) is Ornith itself; a recipe can instead put a separate decision model on chip 3 in the reranker's place (Laya, below, is the one the earlier A/Bs used).
+Ornith takes about 10 minutes from a first pull (4–5 cached). The claim checker (`verify`) is the LLM itself; a recipe can instead put a separate decision model on chip 3 in the reranker's place (Laya, below, is the one the earlier A/Bs used).
 
 **System-only prompts.** Qwen3.5-family chat templates (Ornith, QUEST, Qwen3.8) refuse a request with no user message ("No user query found in messages"). Nothing in the stack sends one: AI-Q's intent classifier did, and `patches/aiq/0012-classifier-user-turn.patch` makes it send its prompt as a user turn, so every model runs with its stock template.
 
-The alternative LLM is gpt-oss-20b: `tt serve jashansinghTT/gpt-oss-20b-blackhole-fast --yes --port 8000 -- --profile p150x2`, with `recipes/llm-gpt-oss-20b.toml` from the `experimental-recipes` branch on `ttdr` commands. Its sampling must keep `top_k <= 32` (see the recipe).
+The alternative LLM is gpt-oss-20b: `tt serve jashansinghTT/gpt-oss-20b-blackhole-fast --yes --port 8000 -- --profile p150x2`, with `recipes/llm-gpt-oss-20b.toml` from the `experimental-recipes` branch (on the previous default's layout) on `ttdr` commands. Its sampling must keep `top_k <= 32` (see the recipe).
 
 **Laya workaround.** The bundle's pull leaves out the repo's `multilingual/` folder, but the server checks for the full snapshot and runs offline, so it exits with code 3. Fetch the full snapshot once, before the first serve:
 

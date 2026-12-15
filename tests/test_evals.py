@@ -298,11 +298,11 @@ def test_retry_answers_with_the_runs_recipe(monkeypatch, tmp_path):
 
     monkeypatch.setitem(runner.SYSTEMS, "echo", Echo)
     monkeypatch.setattr(systems.recipe, "load", lambda *a: pytest.fail("read the configured recipe"))
-    run = recipe.Recipe.model_validate(recipe._read(Path("recipes/llm-gpt-oss-20b.toml").resolve()))
+    run = recipe.Recipe.model_validate(recipe._read(Path("recipes/inkling-2-mini-split.toml").resolve()))
     (tmp_path / "config.json").write_text(
         json.dumps({"system": "echo", "params": {}, "recipe": run.model_dump(mode="json")})
     )
     (tmp_path / "items.jsonl").write_text(Item(id="i", suite="frames", question="q", answer="").model_dump_json() + "\n")
     (tmp_path / "answers.jsonl").write_text(Answer(id="i", text="", latency_s=0, error="TimeoutError").model_dump_json() + "\n")
     assert runner.retry(tmp_path, 1) == 1
-    assert asked == ["openai/gpt-oss-20b"]
+    assert asked == ["thinkingmachines/Inkling-2-Mini"]
