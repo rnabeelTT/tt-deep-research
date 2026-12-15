@@ -1,0 +1,173 @@
+diff --git a/frontends/ui/src/features/layout/components/AppBar.spec.tsx b/frontends/ui/src/features/layout/components/AppBar.spec.tsx
+index 95ff4f7..5131e7f 100644
+--- a/frontends/ui/src/features/layout/components/AppBar.spec.tsx
++++ b/frontends/ui/src/features/layout/components/AppBar.spec.tsx
+@@ -166,14 +166,12 @@ describe('AppBar', () => {
+   })
+ 
+   describe('auth disabled mode', () => {
+-    test('shows Default User avatar button when auth is disabled', () => {
++    test('shows a Settings button and no user when auth is disabled', () => {
+       render(<AppBar isAuthenticated={true} authRequired={false} />)
+ 
+-      // Should show avatar button with tooltip indicating auth is disabled
+-      const avatarButton = screen.getByRole('button', {
+-        name: /default user.*authentication not configured/i,
+-      })
+-      expect(avatarButton).toBeInTheDocument()
++      expect(screen.getByRole('button', { name: /^settings$/i })).toBeInTheDocument()
++      expect(screen.queryByRole('button', { name: /default user|user menu/i })).not.toBeInTheDocument()
++      expect(screen.queryByText(/authentication not configured/i)).not.toBeInTheDocument()
+     })
+ 
+     test('does not show Sign In button when auth is disabled', () => {
+@@ -182,27 +180,23 @@ describe('AppBar', () => {
+       expect(screen.queryByRole('button', { name: /sign in/i })).not.toBeInTheDocument()
+     })
+ 
+-    test('shows auth disabled popover with info message before appearance and docs', async () => {
++    test('settings popover shows appearance then docs, without a user or auth notice', async () => {
+       const user = userEvent.setup()
+ 
+       render(<AppBar isAuthenticated={true} authRequired={false} />)
+ 
+-      const avatarButton = screen.getByRole('button', {
+-        name: /default user.*authentication not configured/i,
+-      })
+-      await user.click(avatarButton)
++      await user.click(screen.getByRole('button', { name: /^settings$/i }))
+ 
+-      // Popover should show "Default User", auth notice, theme control, and docs.
+-      expect(screen.getByText('Default User')).toBeInTheDocument()
+       expect(screen.getByRole('radiogroup', { name: /theme/i })).toBeInTheDocument()
+-      const authNotice = screen.getByText('Authentication Not Configured')
+       const appearanceSection = screen.getByText('Appearance')
+       const docsSection = screen.getByText('Documentation')
+-      expect(authNotice).toBeInTheDocument()
+-      expect(docsSection).toBeInTheDocument()
+-      expect(screen.getByRole('link', { name: /github docs/i })).toBeInTheDocument()
+-      expectElementBefore(authNotice, appearanceSection)
+       expectElementBefore(appearanceSection, docsSection)
++      expect(screen.getByRole('link', { name: /github docs/i })).toHaveAttribute(
++        'href',
++        'https://github.com/rnabeelTT/tt-deep-research'
++      )
++      expect(screen.queryByText('Default User')).not.toBeInTheDocument()
++      expect(screen.queryByText(/authentication not configured/i)).not.toBeInTheDocument()
+     })
+ 
+     test('uses the KUI popover with the app background surface for user settings', async () => {
+@@ -210,9 +204,7 @@ describe('AppBar', () => {
+ 
+       render(<AppBar isAuthenticated={true} authRequired={false} />)
+ 
+-      await user.click(screen.getByRole('button', {
+-        name: /default user.*authentication not configured/i,
+-      }))
++      await user.click(screen.getByRole('button', { name: /^settings$/i }))
+ 
+       const popoverContent = screen.getByTestId('nv-popover-content')
+       expect(popoverContent).toHaveClass('nv-popover-content')
+@@ -227,10 +219,7 @@ describe('AppBar', () => {
+ 
+       render(<AppBar isAuthenticated={true} authRequired={false} />)
+ 
+-      const avatarButton = screen.getByRole('button', {
+-        name: /default user.*authentication not configured/i,
+-      })
+-      await user.click(avatarButton)
++      await user.click(screen.getByRole('button', { name: /^settings$/i }))
+ 
+       // Should not have a sign out button
+       expect(screen.queryByRole('button', { name: /sign out/i })).not.toBeInTheDocument()
+diff --git a/frontends/ui/src/features/layout/components/AppBar.tsx b/frontends/ui/src/features/layout/components/AppBar.tsx
+index 0f3aadb..c33a7a7 100644
+--- a/frontends/ui/src/features/layout/components/AppBar.tsx
++++ b/frontends/ui/src/features/layout/components/AppBar.tsx
+@@ -5,10 +5,10 @@
+  * AppBar Component
+  *
+  * Top navigation bar with menu toggle, logo, session title,
+- * and action buttons (Add Sources, User Avatar).
++ * and action buttons (Add Sources, Settings or User Avatar).
+  *
+  * Shows different states based on authentication:
+- * - Auth disabled: Default User avatar with info tooltip (no sign in/out)
++ * - Auth disabled: Settings menu (appearance, documentation); there is no user to show
+  * - Logged out: Sign In button, disabled action buttons
+  * - Logged in: User avatar with dropdown menu
+  */
+@@ -17,7 +17,7 @@
+ 
+ import { type FC, memo, useCallback, useState } from 'react'
+ import { Flex, Text, Button, Logo, Avatar, Popover, Divider } from '@/adapters/ui'
+-import { Globe, Book, Lock, Logout, OpenExternal, Info, Moon, Sun, ChatMessage } from '@/adapters/ui/icons'
++import { Globe, Book, Lock, Logout, OpenExternal, Moon, Sun, ChatMessage, Settings } from '@/adapters/ui/icons'
+ import { useLayoutStore } from '../store'
+ import type { ThemeMode } from '../types'
+ 
+@@ -160,7 +160,7 @@ export const AppBar: FC<AppBarProps> = memo(function AppBar({
+             </Flex>
+           </Button>
+ 
+-          {/* User section: Auth not required notice, Avatar with dropdown, or Sign In button */}
++          {/* Settings without auth, Avatar with dropdown, or Sign In button */}
+           {!authRequired ? (
+             <Popover
+               open={isUserMenuOpen}
+@@ -168,16 +168,16 @@ export const AppBar: FC<AppBarProps> = memo(function AppBar({
+               side="bottom"
+               align="end"
+               className="bg-surface-base"
+-              slotContent={<AuthDisabledContent />}
++              slotContent={<SettingsContent />}
+             >
+               <Button
+                 kind="tertiary"
+                 size="small"
+-                aria-label="Default User - Authentication Not Configured"
+-                title="Default User set. Authentication Not Configured."
++                aria-label="Settings"
++                title="Settings"
+                 className="ml-2"
+               >
+-                <Avatar size="small" fallback="D" />
++                <Settings className="h-4 w-4" />
+               </Button>
+             </Popover>
+           ) : isAuthenticated ? (
+@@ -384,32 +384,11 @@ const UserDropdownContent: FC<UserDropdownContentProps> = ({ user, onSignOut })
+ }
+ 
+ /**
+- * Content shown when authentication is disabled
+- * Displays info message instead of sign out option
++ * Settings when authentication is disabled: no user to show, only appearance and documentation
+  */
+-const AuthDisabledContent: FC = () => {
++const SettingsContent: FC = () => {
+   return (
+     <Flex direction="col" gap="3" className="min-w-[240px] p-4">
+-      {/* User info section */}
+-      <Flex align="center" gap="3">
+-        <Avatar size="medium" fallback="D" />
+-        <Flex direction="col" gap="1">
+-          <Text kind="label/bold/md" className="text-primary">
+-            Default User
+-          </Text>
+-        </Flex>
+-      </Flex>
+-
+-      {/* Info message */}
+-      <Flex align="center" gap="2" className="rounded border border-base p-3">
+-        <Info className="h-4 w-4 shrink-0 text-[var(--text-color-subtle)]" />
+-        <Text kind="body/regular/sm" className="text-subtle">
+-          Authentication Not Configured
+-        </Text>
+-      </Flex>
+-
+-      <Divider />
+-
+       <AppearanceThemeControl />
+ 
+       <Divider />
