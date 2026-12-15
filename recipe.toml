@@ -1,23 +1,30 @@
-version = "0.2.0"
-description = "Recommended: Ornith 35B (reads page images) on chips 0-1, embedder 2, reranker 3. 262K context, 1.82M-token KV cache (about 7 full-length chats at once); 119 tok/s for one user, 689 across 32"
+version = "0.3.0"
+description = "Recommended: Qwen3.8-27B with DFlash2 speculative decoding (reads page images), the embedder and reranker in one bundle on all four chips. 262K context; 144 tok/s for one user, 538 across 8; needs the cohost tt-model"
 
 # Models: a registry. `kind` decides the client (chat, embed, decide); `[roles]` decides the job.
 # Swap a model by pointing a role at another entry (see recipes/*.toml overlays).
 
+# The LLM (the key keeps its old name, so every overlay still swaps [models.ornith]). Qwen3.8-27B
+# (dense) cohosted with the embedder and reranker on all four chips, one bundle (docs/LOG.md
+# 2026-12-15): moconnor/qwen3.8-27b-QB2 (DFlash2, TTNN 0.81.1) unchanged, the 8B members ported to
+# that TTNN. In the 2026-12 A/B it tied the best short-answer score, wrote the best reports and
+# finished jobs 2-9x sooner than every other LLM (docs/LOG.md). Against recipes/ornith-35b.toml:
+#   + reads page images like it, writes better reports, takes about half the time a job
+#   - 8 sequences at once (Ornith: 32 on its own chips); a busy embedder or reranker slows decode about 3x
+#   - needs tt-model (main) and a first boot of about 17 minutes while the caches fill
+# Overlays that serve the LLM on its own chips set `cohosts = []`.
 [models.ornith]
 kind = "chat"
-bundle = "raahemnabeel/ornith-1.5-35b-a3b"
-profile = "p300"
-model = "ornith-ai/Ornith-1.5-35B-A3B"
+bundle = "raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl"
+profile = "vision"   # the bundle's only profile: Qwen3.8 KV pool 1,048,576 tokens, both 8B vision towers
+model = "Qwen/Qwen3.8-27B"
 url = "http://localhost:8000/v1"
 sampling = { temperature = 0.6, top_p = 0.95, top_k = 20 }
 reasoning = "enable_thinking"
-chips = "0-1"
-# The step budget keeps image prompts whole (docs/LOG.md). Since the mixed-vision build (2026-11-02)
-# the bundle prefix-caches text requests and never caches requests with images.
-serve_args = ["--max-num-batched-tokens", "262144"]
+chips = "0-3"
+cohosts = ["qwen3vl_embed", "reranker"]   # `ttdr up` serves the bundle with tt-model, not tt
 serve_order = 0
-max_state_tokens = 8192   # Ornith checks claims (decide): it reads the whole passage at once
+max_state_tokens = 8192   # the LLM checks claims (decide): it reads the whole passage at once
 
 [models.embeddinggemma]
 kind = "embed"

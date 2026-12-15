@@ -1,10 +1,11 @@
 extends = "../recipe.toml"
-description = "Fastest: the same models in one bundle on all four chips, reads page images. 212 tok/s for one user, 839 across 8 (1.5-1.7x the default); needs the cohost tt-model"
+description = "Ornith 35B, the embedder and reranker in one bundle on all four chips (the README benchmark's recipe), reads page images. 212 tok/s for one user, 839 across 8; needs the cohost tt-model"
 
 # Ornith 1.5 35B-A3B cohosted with the embedder and reranker on all four chips, one bundle, instead
-# of three bundles on chips 0-1, 2 and 3 (docs/LOG.md).
+# of three bundles on chips 0-1, 2 and 3 (docs/LOG.md). The README's benchmark ran on it.
 [models.ornith]
 bundle = "raahemnabeel/cohost-ornith-35b-qwen3vl"
+model = "ornith-ai/Ornith-1.5-35B-A3B"
 profile = "vision"   # the bundle's default (renamed from ornith35b-vision): the embedder and reranker take images
 serve_args = []
 chips = "0-3"

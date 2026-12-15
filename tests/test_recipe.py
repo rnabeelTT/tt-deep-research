@@ -10,6 +10,7 @@ from ttdr.stack import app_services
 
 ROOT = Path(__file__).parents[1]
 RECIPE = recipe.load(ROOT / "recipe.toml")
+SPLIT = recipe.load(ROOT / "recipes/ornith-35b.toml")
 
 MINIMAL = """
 extends = "{root}/recipe.toml"
@@ -158,19 +159,20 @@ def test_env_update_keeps_keys_added_by_hand(tmp_path):
     assert env.read_text() == "TAVILY_API_KEY=k\nTTDR_RECIPE=recipe.toml\n"
 
 
-def test_default_recipe_serves_three_bundles_with_tt_and_cohost_needs_tt_model(monkeypatch):
+def test_split_recipe_serves_three_bundles_with_tt_and_the_default_needs_tt_model(monkeypatch):
     from ttdr import stack
 
-    default = recipe.load(Path("recipe.toml"))
-    assert not any(m.cohosts for m in default.served().values())  # chips 0-1, 2, 3
-    assert all(stack.serve_command(m)[0] == "tt" for m in default.served().values())
+    split = recipe.load(ROOT / "recipes/ornith-35b.toml")
+    assert not any(m.cohosts for m in split.served().values())  # chips 0-1, 2, 3
+    assert all(stack.serve_command(m)[0] == "tt" for m in split.served().values())
     have = {"docker", "git", "tt"}
     monkeypatch.setattr(stack.shutil, "which", lambda t: t if t in have else None)
     monkeypatch.setattr(stack.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0}))
-    assert stack.missing_tools(default) == []
-    cohost = recipe.load(Path("recipes/cohost-ornith-35b.toml"))
-    assert stack.missing_tools(cohost) == ["tt-model"]
-    assert stack.missing_tools(cohost, {"ornith": True}) == []  # already serving: nothing to run
+    assert stack.missing_tools(split) == []
+    default = recipe.load(ROOT / "recipe.toml")
+    assert stack.serve_command(default.llm)[:2] == ["tt-model", "serve"]
+    assert stack.missing_tools(default) == ["tt-model"]
+    assert stack.missing_tools(default, {"ornith": True}) == []  # already serving: nothing to run
 
 
 def test_up_says_when_docker_or_the_model_cache_is_out_of_reach(monkeypatch, tmp_path):
@@ -181,12 +183,12 @@ def test_up_says_when_docker_or_the_model_cache_is_out_of_reach(monkeypatch, tmp
     cache = tmp_path / "models"
     cache.mkdir(mode=0o555)
     monkeypatch.setenv("HF_HOME", str(cache))
-    ornith = RECIPE.models["ornith"].model_copy(update={"chat_template": "configs/mine.jinja"})
-    templated = RECIPE.model_copy(update={"models": {**RECIPE.models, "ornith": ornith}})
+    ornith = SPLIT.models["ornith"].model_copy(update={"chat_template": "configs/mine.jinja"})
+    templated = SPLIT.model_copy(update={"models": {**SPLIT.models, "ornith": ornith}})
     problems = stack.access_problems(templated)
     assert len(problems) == 2 and "docker" in problems[0] and str(cache) in problems[1]
     assert len(stack.access_problems(templated, {"ornith": True})) == 1  # up: nothing to stage
-    assert len(stack.access_problems(RECIPE)) == 1  # the default stages nothing
+    assert len(stack.access_problems(SPLIT)) == 1  # no chat template: nothing to stage
 
 
 def test_recipes_resolve_by_name_or_path(monkeypatch):
@@ -195,25 +197,26 @@ def test_recipes_resolve_by_name_or_path(monkeypatch):
     assert recipe.resolve(None) == Path("recipe.toml")
     assert recipe.resolve("default") == Path("recipe.toml")
     assert recipe.resolve(recipe.DEFAULT_NAME) == Path("recipe.toml")
-    assert recipe.resolve("cohost-ornith-122b") == Path("recipes/cohost-ornith-122b.toml")
+    assert recipe.resolve("ornith-35b") == Path("recipes/ornith-35b.toml")
     assert recipe.resolve("recipes/cohost-ornith-35b.toml") == Path(
         "recipes/cohost-ornith-35b.toml"
     )
-    assert recipe.load("cohost-ornith-122b").llm.model == "ornith-ai/Ornith-1.5-122B"
+    assert recipe.load("ornith-35b").llm.model == "ornith-ai/Ornith-1.5-35B-A3B"
 
 
 def test_catalog_says_what_each_recipe_serves_and_where(monkeypatch):
     monkeypatch.chdir(ROOT)
     recipes = {r["name"]: r for r in recipe.catalog()}
     default, cohost = recipes[recipe.DEFAULT_NAME], recipes["cohost-ornith-35b"]
-    assert len(default["bundles"]) == 3
-    assert [m["chips"] for m in default["models"]] == ["0-1", "2", "3"]
+    assert default["bundles"] == ["raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl"]
+    assert {m["cohosted_with"] for m in default["models"]} == {None, "ornith"}
     assert cohost["bundles"] == ["raahemnabeel/cohost-ornith-35b-qwen3vl"]
-    assert {m["cohosted_with"] for m in cohost["models"]} == {None, "ornith"}
+    # Overlays that put the LLM on its own chips drop the default's cohosts.
+    for name in ("ornith-35b", "inkling-2-mini-split"):
+        assert len(recipes[name]["bundles"]) == 3
+        assert [m["chips"] for m in recipes[name]["models"]] == ["0-1", "2", "3"]
     # Overlays don't inherit a description, and `ttdr recipes` lists only described ones.
     assert all(r["description"] for r in recipes.values())
-    for name in ("cohost-ornith-122b", "cohost-qwen38-27b"):
-        assert len(recipes[name]["bundles"]) == 1
 
 
 def test_template_effort_switches_thinking_in_template_kwargs():

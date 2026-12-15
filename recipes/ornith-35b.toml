@@ -1,0 +1,15 @@
+extends = "../recipe.toml"
+description = "Ornith 35B (reads page images) on chips 0-1, embedder 2, reranker 3, published standalone bundles served with tt: 262K context, 1.82M-token KV cache (about 7 full-length chats at once); 119 tok/s for one user, 689 across 32"
+
+# The default until 2026-12: three bundles on their own chips, so search never slows generation and
+# nothing needs the cohost tt-model. In the 2026-12 A/B it answered fewer short questions than the
+# default (22 of 36 against 26) and wrote weaker reports (docs/LOG.md).
+[models.ornith]
+bundle = "raahemnabeel/ornith-1.5-35b-a3b"
+profile = "p300"
+model = "ornith-ai/Ornith-1.5-35B-A3B"
+chips = "0-1"
+cohosts = []
+# The step budget keeps image prompts whole (docs/LOG.md). Since the mixed-vision build (2026-11-02)
+# the bundle prefix-caches text requests and never caches requests with images.
+serve_args = ["--max-num-batched-tokens", "262144"]

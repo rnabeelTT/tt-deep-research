@@ -893,3 +893,28 @@ Also found and reverted a garbled edit to `recipes/rerank-qwen3-vl.toml` (made a
 - **E (122B) ties B on short answers** but is no better than A on HLE and the slowest to boot (25 min).
 - No paired difference against A has a 95% CI that excludes 0 at this n.
 - Fixes found on the way: assistant `name` dropped from requests, cohost recipes reject `serve_args`/`chat_template`, `ttdr up` fails when a container it saw disappears, the eval retry used the default recipe (the 404s in E), and `race-export` read a mixed suite's non-DRB items.
+
+## The LLM A/B, phase 2: Inkling cohost and split, Qwen3.8 with DFlash2; a new default (2026-12-15)
+
+**Config:** as the 2026-12-02 entry (suite `ab-llm`, 40 items, concurrency 8, closed-book `b0 -s closedbook`), blinded the same way (`data/judge/p2-ink-*`, `data/judge/q2-*`). RACE for Q2 was judged beside re-scored B and I1 reports in one session (B 0.410 → 0.410, I1 0.371 → 0.398 there; the table keeps each arm's own session).
+
+| Arm | LLM, layout | Run | FinanceBench | FRAMES | HLE | SimpleQA | UniDoc | Total (36) | DRB RACE | p50 per job | solo p50 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| I1 | Inkling-2-Mini, cohost (`raahemnabeel/cohost-inkling-2-mini-qwen3vl`) | `20261215-005252` | 9 | 8 | 3 | 3 | 3 | 26 | 0.371 | 542 s | 86 s |
+| I2 | Inkling-2-Mini on chips 0-1, embedder 2, reranker 3 | `20261215-034649` | 9 | 8 | 3 | 3 | 4 | **27** | 0.369 | 734 s | 105 s |
+| Q2 | Qwen3.8-27B + DFlash2, cohost (`raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl`) | `20261215-151642` | 8 | 6 | 4 | 3 | 5 | 26 | **0.424** | **77 s** | **42 s** |
+
+p50 per job on the same suite for the first five arms: A 165 s, B 287 s, C 621 s, E 417 s, D 1,053 s. Closed-book: I1 `20261215-024741-b0` GPQA 25/30, HLE 7/30; Q2 `20261215-155958-b0` GPQA 23/30, HLE 5/30 (I2 not run: the same weights as I1).
+
+- **Q2 is the new default.** It ties the best short-answer totals (C, I1 26; I2 27), writes the best reports (0.424, the solo report 0.440) and finishes a job 2-9x sooner than every other arm, with page images read by the LLM. No paired difference has a 95% CI that excludes 0 (Q2 − A +4 [−1, +10]; − B +2; − C 0; − E +2; − I1 0; − I2 −1), so the case is speed and reports at equal accuracy, not accuracy.
+- **Inkling cohosted vs split: no difference in answers** (26 vs 27, RACE 0.371 vs 0.369). The cohost bundle is faster per job (542 s vs 734 s) while search is idle but decodes under 10 tok/s while the embedder or reranker works; the split one is published bundles only. `recipes/inkling-2-mini-split.toml` stays as the best-short-answer alternative.
+- **Ornith-35B split vs cohost: stopped** at 24 of 40 items (`20261215-054031`), not judged.
+
+**The Qwen3.8 DFlash2 cohost bundle.** moconnor/qwen3.8-27b-QB2 (DFlash2 speculative decoding, TP=4, TTNN 0.81.1) is the only Qwen3.8 bundle found that serves batched vision and leaves L1 free between calls; it runs unchanged in one tt-cohost group with the Qwen3-VL embedder and reranker ported to 0.81.1 (`scripts/ab-llm/cohost-qwen38-dflash/` on `ab-llm-tools`: base image, manifest, checks). Two changes were needed:
+
+- tt-cohost's `RemoteExecutor` subclasses vLLM's `UniProcExecutor`; the plugin's block-output check took only that exact class. One-line patch in the base image.
+- **Programs built after trace capture.** Unpatched, a mixed sweep compiled 97 programs after the 8B members' traces were captured (each can overwrite a parked trace's buffers, the gpt-oss failure of 2026-12-02): the drafter's `fill_context` sliced each prompt chunk to its valid blocks (a program per bucket × block count), and `kv_block_zero`/`kv_block_copy` ran over exactly the ids given (a program per count). The bundle's preload hook (`ttdr_qwen38_fit:apply`) keeps the bucket shape and points the page table's padding at the drafter's scratch block, pads id lists to powers of two (repeating the last id: zeroing and copying are idempotent) and builds every size in the compile warmup. After: 0 compiles after capture; greedy output identical to the unpatched bundle on 9 prompt lengths.
+
+Measured through `tt-model serve` (main): KV pool 1,048,576 tokens, 28.8 GiB DRAM per chip, the LLM holds 95 KiB L1 per core; cold boot 17 min (caches: tensors 49 GB, weights 34 GB, kernels 6 GB), warm 4 min. Decode 144 tok/s for one user (TTFT 113 ms), 538 across 8; a request takes about 3x as long while the embedder or reranker works (2.0 s idle, 6.6 s busy). Retrieval: the reranker puts the source page first 8/8, each page's text is nearest its own image 7/8, image embeddings are identical with the LLM busy or idle.
+
+**Recipes after this A/B.** `recipe.toml` (`cohost-qwen38-27b-dflash`) is Q2. Kept: `ornith-35b` (the previous default: three published bundles on their own chips, served with `tt` only), `cohost-ornith-35b` (the recipe behind the 2026-11 final runs), `inkling-2-mini-split`, `web-search-tavily`. Removed, being worse on this A/B or superseded: `cohost-ornith-122b` (E), `cohost-qwen38-27b` and `-vision` (B, text-only LLM), `cohost-gpt-oss-120b` (D, a local build), `llm-gpt-oss-20b`, `cohost-inkling-2-mini` (I1, equal to I2 and slowed by search); they remain in git history and on `experimental-recipes`.

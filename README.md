@@ -10,6 +10,7 @@ On a QB2 (4× p300c), from a fresh machine to a running stack:
 # 1. Once per machine: uv, the tt CLI, Docker usable without sudo
 curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env
 uv tool install tenstorrent                  # tt; `tt update` installs drivers and firmware if the box has none
+uv tool install git+https://github.com/tenstorrent/tt-model-manager@main   # tt-model: serves the default's cohost bundle
 # Docker Engine with the Compose plugin: https://docs.docker.com/engine/install/ubuntu/
 sudo usermod -aG docker $USER                # then log out and back in
 
@@ -17,7 +18,7 @@ sudo usermod -aG docker $USER                # then log out and back in
 gh repo clone rnabeelTT/tt-deep-research && cd tt-deep-research
 uv sync
 
-# 3. Everything, one command (first run ~30 min: model downloads and image builds; ~10 min later)
+# 3. Everything, one command (first run ~45 min: model downloads, image builds and the bundle's first boot; ~5 min later)
 uv run ttdr up
 
 # 4. Use it
@@ -25,7 +26,7 @@ uv run ttdr up
 uv run ttdr research "your question"
 ```
 
-`ttdr up` checks first that everything it needs is in place (Docker with Compose and its daemon, tt, git, a writable model cache: tt's, `$HF_HOME` or `~/.cache/huggingface`) and prints the fix for anything missing. It then serves the three models at once, each pinned to its chips (`chips` in the recipe; logs in `data/logs/`), builds and starts the app, and exits 0 only when every endpoint is up; rerunning it is safe. The chips must be free: `tt model ps` lists what's serving, and if another workload held them, `tt model stop <bundle>` then `tt device reset --yes` before `ttdr up`. A fresh install has no documents; upload some in the UI (below) or research the web only. Web search needs no API key.
+`ttdr up` checks first that everything it needs is in place (Docker with Compose and its daemon, tt, tt-model for cohost bundles, git, a writable model cache: tt's, `$HF_HOME` or `~/.cache/huggingface`) and prints the fix for anything missing. It then serves the models, each bundle pinned to its chips (`chips` in the recipe; logs in `data/logs/`), builds and starts the app, and exits 0 only when every endpoint is up; rerunning it is safe. The chips must be free: `tt model ps` lists what's serving, and if another workload held them, `tt model stop <bundle>` then `tt device reset --yes` before `ttdr up`. A fresh install has no documents; upload some in the UI (below) or research the web only. Web search needs no API key.
 
 The UI is at `http://<host>:3000` (Deep Agents, the default harness, with a research panel showing the plan, each researcher and every search); AI-Q's own harness can run beside it on :3001 with `ttdr up --aiq` (or `aiq = true` under `[features]` in the recipe). Both keep follow-up conversations: a follow-up is answered from the last report, or researched when it needs new sources. `ttdr up` reads everything from `recipe.toml`: which bundles to serve, in which order, their chat templates, and the endpoints. Models already serving are left as they are. `ttdr down` stops the app, its data services and its models, keeping the data (`--keep-models` leaves the models serving). Every port is a default: when another program holds one, `ttdr up` takes the next free port and prints where the UI is (`data/ports.json` records them for the other commands).
 
@@ -39,27 +40,24 @@ The quickstart above (bundles download from Hugging Face). Collections and index
 
 ## The stack
 
-The default recipe serves three models on separate chips (what the A/Bs ran on); the cohost recipe serves the same three as one bundle on all four chips:
+The default recipe serves the LLM, embedder and reranker as one bundle on all four chips (chosen by the 2026-12 A/B, docs/LOG.md); `recipes/ornith-35b.toml` serves three bundles on separate chips instead:
 
-| Chip | Model | Role |
-|---|---|---|
-| 0–1 | Ornith 1.5 35B-A3B (Qwen3.5-based, vision) | LLM: planner and researchers with thinking on, writer with thinking off |
-| 2 | Qwen3-VL-Embedding-8B | Embeds chunks (and page images) |
-| 3 | Qwen3-VL-Reranker-8B | Reorders the top 30 search candidates |
-
-Two ways to serve them with the same app; pick one recipe and pass it to `ttdr up`:
+| Model | Role | Default (`recipe.toml`) | `ornith-35b` |
+|---|---|---|---|
+| LLM | planner and researchers with thinking on, writer with thinking off; reads page images | Qwen3.8-27B with DFlash2 speculative decoding, chips 0–3 | Ornith 1.5 35B-A3B, chips 0–1 |
+| Qwen3-VL-Embedding-8B | embeds chunks and page images | in the same bundle | chip 2 |
+| Qwen3-VL-Reranker-8B | reorders the top 30 search candidates | in the same bundle | chip 3 |
 
 ```bash
-# Separate bundles, one per chip group (the default recipe; needs only Docker, uv and tt)
+# The default: one cohost bundle on all four chips. Needs tt-model from main:
+#  uv tool install --force git+https://github.com/tenstorrent/tt-model-manager@main
 uv run ttdr up
 
-# Optional: one cohost bundle on all four chips, fastest; the embedder and reranker take images too
-# (one per input). Needs tt-model from main (a release before mixed cohost groups refuses the bundle):
-#  uv tool install --force git+https://github.com/tenstorrent/tt-model-manager@main
-uv run ttdr up --recipe recipes/cohost-ornith-35b.toml
+# Separate bundles, one per chip group (needs only Docker, uv and tt); search never slows the LLM
+uv run ttdr up --recipe ornith-35b
 ```
 
-The cohost bundle is built from `models/autoports/cohost_ornith_qwen3vl` on branch `raahem/cohost-ornith-qwen3vl` of [rnabeelTT/tt-metal](https://github.com/rnabeelTT/tt-metal/tree/raahem/cohost-ornith-qwen3vl/models/autoports/cohost_ornith_qwen3vl) (build, card and vision fixes); it runs on `tt-model` main ([tenstorrent/tt-model-manager](https://github.com/tenstorrent/tt-model-manager)). The older cohost bundles whose manifests list runtime profiles (Ornith-122B, Qwen3.8-27B in `recipes/`) still need branch `raahem/cohost-mixed-groups`, which in turn refuses the published ones.
+In the A/B the default tied the best short-answer score (26 of 36, Ornith-35B 22), wrote the best reports (RACE 0.424) and finished a job in a third to a ninth of the others' time (median 77 s on the mixed suite); it decodes at 144 tok/s for one user and 538 across 8, about 3x slower while the embedder or reranker works. Its bundle runs moconnor/qwen3.8-27b-QB2 unchanged, with the 8B models ported to its TTNN and a warmup that leaves nothing to compile after trace capture (build and checks in `scripts/ab-llm/cohost-qwen38-dflash/` on the `ab-llm-tools` branch). The first boot takes about 17 minutes while its caches fill, later ones about 4.
 
 To switch, stop the running models first (`uv run ttdr down --recipe <the recipe now serving>`), then `ttdr up` with the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
 
@@ -97,8 +95,9 @@ On one QB2, graded by blinded Claude subagents; dev sets are 40 questions (8 tas
 | DeepResearch Bench dev (cited reports, RACE vs the reference; 0.5 = on par) | **0.445** (agents thinking, writer not; 0.381 off) |
 | Deep Agents vs AI-Q deep, same engine, DRB dev | Quality tie (0.429 vs 0.428), Deep Agents 4.5× faster (24 vs 107 min median) |
 | BrowseComp-Plus retrieval (100k pages, one search per question, gold doc in top 10) | 42.7% dense + rerank → **52.7%** with 30 BM25 hits added |
-| LLM size, 12 FinanceBench + 12 BrowseComp-Plus | Ornith 122B and Qwen3.8-27B tie the 35B; the 35B cohosted with the embedder and reranker is the fastest (197 tok/s single, 1,039 at 32); the default serves the same models on separate chips, which needs only stock `tt` |
-| Models rejected by A/B | gpt-oss-20b (tie, fewer features), QUEST-35B-RL (lost every DRB task, doesn't stop in this harness), Ornith 122B (tie, 2× slower), Qwen3.8-27B (no multi-user vision, lower on 10-Ks) |
+| LLM size, 12 FinanceBench + 12 BrowseComp-Plus | Ornith 122B and Qwen3.8-27B tie the 35B; the 35B cohosted with the embedder and reranker is the fastest (197 tok/s single, 1,039 at 32); `recipes/ornith-35b.toml` serves the same models on separate chips, which needs only stock `tt` |
+| Models rejected by A/B | gpt-oss-20b (tie, fewer features), QUEST-35B-RL (lost every DRB task, doesn't stop in this harness), Ornith 122B (tie, 2× slower), gpt-oss-120b (last on answers and reports), the older Qwen3.8-27B bundle (no multi-user vision; replaced by the DFlash2 bundle) |
+| LLM, 40-item mix (2026-12) | Qwen3.8-27B with DFlash2, cohosted: ties the best answers, best reports, 2–9× faster per job; the new default |
 
 Competitor numbers come with different judges and subsets; [docs/COMPETITORS.md](docs/COMPETITORS.md) lists them with sources, and the final DRB comparison re-judges competitors' published reports with the same Claude graders.
 
@@ -129,7 +128,7 @@ Each file is indexed in the background: text chunks embedded and BM25-indexed; s
 | `ttdr eval race-export\|race-import` | DeepResearch Bench RACE queues (reports vs the reference) |
 | `ttdr bench decode\|tools\|load` | Component and load benchmarks |
 
-`ttdr recipes` lists the recipes meant for use, what each serves and on which chips (`--all` adds any recipe without a description, `--json` for tools); `ttdr up --recipe <name>` starts one by name. Recipes: `recipe.toml` (the default, `ornith-35b`: the three models on separate chips, with a reranker and sandboxed Python for agents), `recipes/cohost-ornith-35b.toml` (optional, fastest: the 35B, embedder and reranker as one bundle on all four chips; `ttdr up --recipe cohost-ornith-35b` serves it with the cohost `tt-model`), other LLMs: `recipes/cohost-ornith-122b.toml`, `recipes/cohost-qwen38-27b.toml` and `recipes/llm-gpt-oss-20b.toml`, and `recipes/web-search-tavily.toml` (keyed web search). The A/B and eval recipes (QUEST, BrowseComp-Plus offline, page images, forced tool choice) are on the `experimental-recipes` branch.
+`ttdr recipes` lists the recipes meant for use, what each serves and on which chips (`--all` adds any recipe without a description, `--json` for tools); `ttdr up --recipe <name>` starts one by name. Recipes: `recipe.toml` (the default, `cohost-qwen38-27b-dflash`: Qwen3.8-27B, the embedder and reranker as one bundle on all four chips, with sandboxed Python for agents), `recipes/ornith-35b.toml` (the previous default: three published bundles on separate chips, served with `tt` alone), `recipes/inkling-2-mini-split.toml` (Inkling-2-Mini on chips 0–1: the most short answers in the A/B, 27 of 36, but 10x slower per job), `recipes/cohost-ornith-35b.toml` (the recipe behind the final runs below) and `recipes/web-search-tavily.toml` (keyed web search). The other LLMs tried (Ornith 122B, the older Qwen3.8 bundles, gpt-oss, Inkling cohosted) and the A/B and eval recipes (QUEST, BrowseComp-Plus offline, page images, forced tool choice) are on the `experimental-recipes` branch.
 
 ## Layout
 
