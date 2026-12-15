@@ -38,6 +38,25 @@ def test_staged_files_are_refreshed_only_by_up_and_user_data_is_kept(app):
     assert (app / ".env").read_text() == "KEY=1\n"
 
 
+def test_a_refresh_drops_recipes_no_longer_shipped_and_keeps_the_users_own(app):
+    home.enter(refresh=False)
+    (app / "recipes" / "mine.toml").write_text("the user's")
+    (home.APP / "recipes" / "a.toml").unlink()
+    (home.APP / "recipes" / "b.toml").write_text("packaged")
+    home.enter(refresh=True)
+    assert not (app / "recipes" / "a.toml").exists()
+    assert (app / "recipes" / "b.toml").exists() and (app / "recipes" / "mine.toml").exists()
+
+
+def test_an_older_home_loses_the_retired_recipes(app):
+    home.enter(refresh=False)
+    (app / home.STAMP).write_text("")  # staged by a release whose stamp listed nothing
+    (app / "recipes" / "llm-gpt-oss-20b.toml").write_text("old")
+    home.enter(refresh=True)
+    assert not (app / "recipes" / "llm-gpt-oss-20b.toml").exists()
+    assert (app / "recipes" / "a.toml").exists()
+
+
 def test_a_checkout_is_never_overwritten(app, monkeypatch):
     checkout = home.INVOKED_FROM
     for name in ("compose.yaml", "recipe.toml"):

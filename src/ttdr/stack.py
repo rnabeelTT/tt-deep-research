@@ -219,7 +219,7 @@ def serve_models(recipe: Recipe, log, timeout_s: float = 1800, name: str = "") -
         return
     progress.heading(f"Serving the {name} recipe" if name else "Serving the recipe's models")
     if todo:
-        how = "each on its own chips" if pinned else "tt picks the chips, one at a time"
+        how = ("on its chips" if len(todo) == 1 else "each on its own chips") if pinned else "tt picks the chips, one at a time"
         progress.note(
             f"{len(todo)} {'bundle' if len(todo) == 1 else 'bundles'} to start, {how} · downloads first, then "
             f"5-20 min to load (the first boot is the longest) · logs in "

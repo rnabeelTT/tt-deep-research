@@ -59,6 +59,16 @@ uv run ttdr up --recipe ornith-35b
 
 In the A/B the default tied the best short-answer score (26 of 36, Ornith-35B 22), wrote the best reports (RACE 0.424) and finished a job in a third to a ninth of the others' time (median 77 s on the mixed suite); it decodes at 144 tok/s for one user and 538 across 8, about 3x slower while the embedder or reranker works. Its bundle runs moconnor/qwen3.8-27b-QB2 unchanged, with the 8B models ported to its TTNN and a warmup that leaves nothing to compile after trace capture (build and checks in `bundles/cohost-qwen38-dflash/`). The first boot takes about 17 minutes while its caches fill, later ones about 4.
 
+Which recipe (`uv run ttdr recipes` lists them; `ttdr up --recipe <name>` serves one):
+
+| Recipe | Choose it for | Needs |
+|---|---|---|
+| default (`cohost-qwen38-27b-dflash`) | Most uses: the best reports and the fastest research, page images read by the LLM; up to 8 conversations at once | tt-model (main) |
+| `ornith-35b` | Many users at once (32 conversations), or a stack where search never slows the LLM; no tt-model | tt |
+| `inkling-2-mini-split` | The most short factual answers right (27 of 36 against 26) and a 491K context, when 10x the time per question is acceptable | tt |
+| `cohost-ornith-35b` | Reproducing the final benchmark numbers below | tt-model (main) |
+| `web-search-tavily` | The default with Tavily web search instead of SearXNG (no rate-limit lockouts) | `TAVILY_API_KEY` |
+
 To switch, stop the running models first (`uv run ttdr down --recipe <the recipe now serving>`), then `ttdr up` with the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
 
 | Layer | What |
@@ -128,12 +138,13 @@ Each file is indexed in the background: text chunks embedded and BM25-indexed; s
 | `ttdr eval race-export\|race-import` | DeepResearch Bench RACE queues (reports vs the reference) |
 | `ttdr bench decode\|tools\|load` | Component and load benchmarks |
 
-`ttdr recipes` lists the recipes meant for use, what each serves and on which chips (`--all` adds any recipe without a description, `--json` for tools); `ttdr up --recipe <name>` starts one by name. Recipes: `recipe.toml` (the default, `cohost-qwen38-27b-dflash`: Qwen3.8-27B, the embedder and reranker as one bundle on all four chips, with sandboxed Python for agents), `recipes/ornith-35b.toml` (the previous default: three published bundles on separate chips, served with `tt` alone), `recipes/inkling-2-mini-split.toml` (Inkling-2-Mini on chips 0–1: the most short answers in the A/B, 27 of 36, but 10x slower per job), `recipes/cohost-ornith-35b.toml` (the recipe behind the final runs below) and `recipes/web-search-tavily.toml` (keyed web search). The other LLMs tried (Ornith 122B, the older Qwen3.8 bundles, gpt-oss, Inkling cohosted) and the A/B and eval recipes (QUEST, BrowseComp-Plus offline, page images, forced tool choice) are on the `experimental-recipes` branch.
+`ttdr recipes` lists the recipes meant for use, what each serves and on which chips (`--all` adds any recipe without a description, `--json` for tools); `ttdr up --recipe <name>` starts one by name. Which to choose: [The stack](#the-stack). The other LLMs tried (Ornith 122B, the older Qwen3.8 bundles, gpt-oss, Inkling cohosted) and the A/B and eval recipes (QUEST, BrowseComp-Plus offline, page images, forced tool choice) are on the `experimental-recipes` branch.
 
 ## Layout
 
 | Path | What |
 |---|---|
+| `bundles/` | How the default's cohost bundle is built and checked (not needed to run it) |
 | `recipe.toml`, `recipes/` | Model registry, roles, services and features: the single source of truth; overlays for alternatives |
 | `compose.yaml`, `configs/`, `docker/` | Data services (Qdrant, SearXNG, Redis), engine and UI images |
 | `src/ttdr/engine/` | Research engine: web + corpus search, reranking, page fetch, evidence store |
