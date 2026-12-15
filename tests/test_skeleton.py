@@ -100,11 +100,11 @@ def test_up_serves_models_from_the_recipe():
         "--port",
         "8000",
         "--detach",
+        "--profile",
+        "p300",
         "--",
         "--device-id",
         "0,1",
-        "--profile",
-        "p300",
         "--max-num-batched-tokens",
         "262144",
     ]
@@ -113,6 +113,11 @@ def test_up_serves_models_from_the_recipe():
     assert serve_command(templated)[-4:-2] == ["--chat-template", "/hf/ttdr/mine.jinja"]
     unpinned = SPLIT.embed.model_copy(update={"chips": None})
     assert serve_command(unpinned)[-3:] == ["--port", "8005", "--detach"]
+    # A cohost group too: tt serves it with the tt-model it pins.
+    assert serve_command(RECIPE.llm) == [
+        "tt", "serve", "raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl", "--yes", "--port",
+        "8000", "--detach", "--profile", "vision", "--", "--device-id", "0,1,2,3",
+    ]
 
 
 def test_recipe_chips_become_tt_model_device_ids():
@@ -253,21 +258,6 @@ def test_up_runs_ai_q_beside_deep_agents_only_when_asked(monkeypatch, args, aiq)
     assert result.exit_code == 0, result.output
     services = stack.app_services(started[0])
     assert ("aiq" in services and "ui" in services) is aiq and "deepagents" in services
-
-
-def test_serve_hint_names_the_cohost_tt_model(tmp_path):
-    from ttdr import stack
-
-    log = tmp_path / "serve.log"
-    log.write_text("LauncherError: runtime key(s) ['profiles'] are not valid for kind cohost\n")
-    assert "cohost-mixed-groups" in stack.serve_hint(log)
-    log.write_text(
-        "LauncherError: runtime key(s) ['base_image', 'lock'] are not valid for kind cohost\n"
-    )
-    assert "tt-model-manager@main" in stack.serve_hint(log)
-    log.write_text("some other failure\n")
-    assert stack.serve_hint(log) is None
-    assert stack.serve_hint(tmp_path / "missing.log") is None
 
 
 def test_is_running_matches_a_local_build_by_its_name(tmp_path):

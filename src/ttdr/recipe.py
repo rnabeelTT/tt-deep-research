@@ -69,7 +69,7 @@ class Model(BaseModel):
     serve_order: int = 0
     """`ttdr up` serves models largest first (lowest order first), so tt assigns chips in order."""
     cohosts: list[str] = []
-    """A cohost bundle (served with tt-model): the other models it serves at their own URLs,
+    """A cohost bundle (one container that `tt serve` starts): the other models it serves at their own URLs,
     which `ttdr up` then doesn't serve itself."""
     chips: str | None = None
     """The chips `ttdr up` serves it on ("0-1"), passed to tt-model as --device-id. When every

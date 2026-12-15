@@ -159,20 +159,26 @@ def test_env_update_keeps_keys_added_by_hand(tmp_path):
     assert env.read_text() == "TAVILY_API_KEY=k\nTTDR_RECIPE=recipe.toml\n"
 
 
-def test_split_recipe_serves_three_bundles_with_tt_and_the_default_needs_tt_model(monkeypatch):
+def test_every_recipe_is_served_with_tt_and_needs_a_tt_that_runs_cohost_bundles(monkeypatch):
     from ttdr import stack
 
     split = recipe.load(ROOT / "recipes/ornith-35b.toml")
-    assert not any(m.cohosts for m in split.served().values())  # chips 0-1, 2, 3
-    assert all(stack.serve_command(m)[0] == "tt" for m in split.served().values())
-    have = {"docker", "git", "tt"}
-    monkeypatch.setattr(stack.shutil, "which", lambda t: t if t in have else None)
-    monkeypatch.setattr(stack.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0}))
-    assert stack.missing_tools(split) == []
     default = recipe.load(ROOT / "recipe.toml")
-    assert stack.serve_command(default.llm)[:2] == ["tt-model", "serve"]
-    assert stack.missing_tools(default) == ["tt-model"]
+    assert not any(m.cohosts for m in split.served().values())  # chips 0-1, 2, 3
+    assert default.llm.cohosts  # one bundle on chips 0-3
+    for r in (split, default):
+        assert all(stack.serve_command(m)[:2] == ["tt", "serve"] for m in r.served().values())
+    have, version = {"docker", "git", "tt"}, "tt 1.3.0\n"
+    monkeypatch.setattr(stack.shutil, "which", lambda t: t if t in have else None)
+    monkeypatch.setattr(
+        stack.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0, "stdout": version})
+    )
+    assert stack.missing_tools(split) == stack.missing_tools(default) == []
+    version = "tt 1.2.2\n"  # its tt-model pin predates cohost bundles
+    assert stack.missing_tools(default) == ["tt"] and "1.3.0" in stack.INSTALL["tt"]
     assert stack.missing_tools(default, {"ornith": True}) == []  # already serving: nothing to run
+    have.discard("tt")
+    assert stack.missing_tools(split) == ["tt"]
 
 
 def test_up_says_when_docker_or_the_model_cache_is_out_of_reach(monkeypatch, tmp_path):

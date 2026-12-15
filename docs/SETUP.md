@@ -6,24 +6,24 @@
 uv sync && uv run ttdr up
 ```
 
-`ttdr up` does everything below in order: pre-fetches adapters the bundles don't ship (`prefetch` in the recipe), stages chat templates, starts every model that isn't already up at once, each pinned to its recipe `chips` (0–1, 2, 3) with tt-model's `--device-id`, logging to `data/logs/serve-<model>.log`, and waits for all of them (a recipe model without `chips` makes tt pick: then they start one at a time, largest first), clones and patches AI-Q if needed (the web UI is built from it) (`scripts/setup-aiq.sh`), runs `docker compose --profile app up -d` and waits for every endpoint. App containers (`engine`, `deepagents` with its UI `ui-deepagents` on :3000, `ocr`; AI-Q's `aiq` and `ui` on :3001 only with `features.aiq`) use host networking, so the recipe's localhost URLs reach the models unchanged. Add `--build` after changing code. Before any of this it checks that the commands it will call are installed (Docker with Compose, tt, git; `tt-model` for a cohost recipe) and exits with what to install. The sections below are the same steps by hand.
+`ttdr up` does everything below in order: pre-fetches adapters the bundles don't ship (`prefetch` in the recipe), stages chat templates, starts every model that isn't already up at once, each with `tt serve`, pinned to its recipe `chips` (0–1, 2, 3) with tt-model's `--device-id`, logging to `data/logs/serve-<model>.log`, and waits for all of them (a recipe model without `chips` makes tt pick: then they start one at a time, largest first), clones and patches AI-Q if needed (the web UI is built from it) (`scripts/setup-aiq.sh`), runs `docker compose --profile app up -d` and waits for every endpoint. App containers (`engine`, `deepagents` with its UI `ui-deepagents` on :3000, `ocr`; AI-Q's `aiq` and `ui` on :3001 only with `features.aiq`) use host networking, so the recipe's localhost URLs reach the models unchanged. Add `--build` after changing code. Before any of this it checks that the commands it will call are installed (Docker with Compose, tt 1.3.0 or newer, git) and exits with what to install. The sections below are the same steps by hand.
 
 ## Prerequisites
 
 - QB2 (4× p300c, detected as `p300x2`), Docker with Compose, uv
-- tt ≥ 1.2.1 (`tt self update --yes`)
+- tt ≥ 1.3.0 (`tt self update --yes`): older releases pin a tt-model that can't run cohost bundles
 
 ## Serve the models
 
-The default recipe serves one cohost bundle with tt-model (from main): Qwen3.8-27B with DFlash2 on port 8000, the embedder on 8005 and the reranker on 8004, all on chips 0–3. `ttdr up` runs:
+The default recipe serves one cohost bundle: Qwen3.8-27B with DFlash2 on port 8000, the embedder on 8005 and the reranker on 8004, all on chips 0–3. `ttdr up` runs:
 
 ```bash
-tt-model serve raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl --port 8000 --detach --device-id 0,1,2,3 --profile vision
+tt serve raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl --yes --port 8000 --detach --profile vision -- --device-id 0,1,2,3
 ```
 
-The first boot takes about 17 minutes while it fills its caches (about 90 GB: tensors, weights, kernels), later ones about 4. `tt-model stop raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl` stops it.
+The first boot takes about 17 minutes while it fills its caches (about 90 GB: tensors, weights, kernels), later ones about 4. `tt model stop raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl` stops it.
 
-`recipes/ornith-35b.toml` (the previous default) serves three bundles with tt instead. tt assigns chips itself, so start the models one at a time, largest first. All three are community bundles, which is why each command needs `--yes`.
+`recipes/ornith-35b.toml` (the previous default) serves three bundles instead. tt assigns chips itself, so start the models one at a time, largest first. All three are community bundles, which is why each command needs `--yes`.
 
 | Port | Model | Bundle | Chips |
 |---|---|---|---|

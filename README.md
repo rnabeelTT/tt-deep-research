@@ -9,8 +9,7 @@ On a QB2 (4× p300c), from a fresh machine to a running stack:
 ```bash
 # 1. Once per machine: uv, the tt CLI, Docker usable without sudo
 curl -LsSf https://astral.sh/uv/install.sh | sh && source $HOME/.local/bin/env
-uv tool install tenstorrent                  # tt; `tt update` installs drivers and firmware if the box has none
-uv tool install git+https://github.com/tenstorrent/tt-model-manager@main   # tt-model: serves the default's cohost bundle
+uv tool install tenstorrent                  # tt >= 1.3.0, which serves every bundle; `tt update` installs drivers and firmware if the box has none
 # Docker Engine with the Compose plugin: https://docs.docker.com/engine/install/ubuntu/
 sudo usermod -aG docker $USER                # then log out and back in
 
@@ -26,7 +25,7 @@ uv run ttdr up
 uv run ttdr research "your question"
 ```
 
-`ttdr up` checks first that everything it needs is in place (Docker with Compose and its daemon, tt, tt-model for cohost bundles, git, a writable model cache: tt's, `$HF_HOME` or `~/.cache/huggingface`) and prints the fix for anything missing. It then serves the models, each bundle pinned to its chips (`chips` in the recipe; logs in `data/logs/`), builds and starts the app, and exits 0 only when every endpoint is up; rerunning it is safe. The chips must be free: `tt model ps` lists what's serving, and if another workload held them, `tt model stop <bundle>` then `tt device reset --yes` before `ttdr up`. A fresh install has no documents; upload some in the UI (below) or research the web only. Web search needs no API key.
+`ttdr up` checks first that everything it needs is in place (Docker with Compose and its daemon, tt 1.3.0 or newer, git, a writable model cache: tt's, `$HF_HOME` or `~/.cache/huggingface`) and prints the fix for anything missing. It then serves the models with `tt serve`, each bundle pinned to its chips (`chips` in the recipe; logs in `data/logs/`), builds and starts the app, and exits 0 only when every endpoint is up; rerunning it is safe. The chips must be free: `tt model ps` lists what's serving, and if another workload held them, `tt model stop <bundle>` then `tt device reset --yes` before `ttdr up`. A fresh install has no documents; upload some in the UI (below) or research the web only. Web search needs no API key.
 
 The UI is at `http://<host>:3000` (Deep Agents, the default harness, with a research panel showing the plan, each researcher and every search); AI-Q's own harness can run beside it on :3001 with `ttdr up --aiq` (or `aiq = true` under `[features]` in the recipe). Both keep follow-up conversations: a follow-up is answered from the last report, or researched when it needs new sources. `ttdr up` reads everything from `recipe.toml`: which bundles to serve, in which order, their chat templates, and the endpoints. Models already serving are left as they are. `ttdr down` stops the app, its data services and its models, keeping the data (`--keep-models` leaves the models serving). Every port is a default: when another program holds one, `ttdr up` takes the next free port and prints where the UI is (`data/ports.json` records them for the other commands).
 
@@ -49,11 +48,10 @@ The default recipe serves the LLM, embedder and reranker as one bundle on all fo
 | Qwen3-VL-Reranker-8B | reorders the top 30 search candidates | in the same bundle | chip 3 |
 
 ```bash
-# The default: one cohost bundle on all four chips. Needs tt-model from main:
-#  uv tool install --force git+https://github.com/tenstorrent/tt-model-manager@main
+# The default: one cohost bundle on all four chips
 uv run ttdr up
 
-# Separate bundles, one per chip group (needs only Docker, uv and tt); search never slows the LLM
+# Separate bundles, one per chip group; search never slows the LLM
 uv run ttdr up --recipe ornith-35b
 ```
 
@@ -61,13 +59,13 @@ In the A/B the default tied the best short-answer score (26 of 36, Ornith-35B 22
 
 Which recipe (`uv run ttdr recipes` lists them; `ttdr up --recipe <name>` serves one):
 
-| Recipe | Choose it for | Needs |
-|---|---|---|
-| default (`cohost-qwen38-27b-dflash`) | Most uses: the best reports and the fastest research, page images read by the LLM; up to 8 conversations at once | tt-model (main) |
-| `ornith-35b` | Many users at once (32 conversations), or a stack where search never slows the LLM; no tt-model | tt |
-| `inkling-2-mini-split` | The most short factual answers right (27 of 36 against 26) and a 491K context, when 10x the time per question is acceptable | tt |
-| `cohost-ornith-35b` | Reproducing the final benchmark numbers below | tt-model (main) |
-| `web-search-tavily` | The default with Tavily web search instead of SearXNG (no rate-limit lockouts) | `TAVILY_API_KEY` |
+| Recipe | Choose it for |
+|---|---|
+| default (`cohost-qwen38-27b-dflash`) | Most uses: the best reports and the fastest research, page images read by the LLM; up to 8 conversations at once |
+| `ornith-35b` | Many users at once (32 conversations), or a stack where search never slows the LLM |
+| `inkling-2-mini-split` | The most short factual answers right (27 of 36 against 26) and a 491K context, when 10x the time per question is acceptable |
+| `cohost-ornith-35b` | Reproducing the final benchmark numbers below |
+| `web-search-tavily` | The default with Tavily web search instead of SearXNG (no rate-limit lockouts); needs `TAVILY_API_KEY` |
 
 To switch, stop the running models first (`uv run ttdr down --recipe <the recipe now serving>`), then `ttdr up` with the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
 

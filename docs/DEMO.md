@@ -57,7 +57,7 @@ The stack for the 2026-11 recordings and live demos was `recipes/ornith-35b.toml
 **Before recording**
 
 1. No evals running: `ps -eo pid,args | grep 'ttdr eval run'` is empty. Evals share the LLM, and a live question at 7 concurrent conversations runs 2–3× slower.
-2. Models and app up on that recipe: `uv run ttdr up --recipe ornith-35b` serves whichever of the three models isn't answering (largest first, so Ornith gets chips 0–1), renders the app's config and starts it. `uv run ttdr health` shows every model and service ready. If the cohost bundle is still running from another session, stop it first (`tt-model stop raahemnabeel/cohost-ornith-35b-qwen3vl`), or its models answer on the same ports and `ttdr up` keeps it.
+2. Models and app up on that recipe: `uv run ttdr up --recipe ornith-35b` serves whichever of the three models isn't answering (largest first, so Ornith gets chips 0–1), renders the app's config and starts it. `uv run ttdr health` shows every model and service ready. If the cohost bundle is still running from another session, stop it first (`tt model stop raahemnabeel/cohost-ornith-35b-qwen3vl`), or its models answer on the same ports and `ttdr up` keeps it.
 3. The app is on that recipe: `.env` has `TTDR_RECIPE=recipes/ornith-35b.toml` (`ttdr up --recipe <file>` writes it; plain `ttdr up` points it at `recipe.toml`).
 4. Warm-up: one short question through :3000, so the prefix cache and the web cache are hot.
 5. Browser: clean profile, 1080p, zoom 110%; terminal font large.

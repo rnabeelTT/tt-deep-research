@@ -8,6 +8,7 @@ follows the recipe: models its roles use, app services its features enable.
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -58,16 +59,13 @@ PORT_ENV = {
 DATA = ("qdrant", "searxng", "redis")  # started by the app's depends_on
 UI_SERVICES = {"ui", "deepagents", "ui-deepagents"}  # the two web UIs and Deep Agents' API for one
 AIQ_SERVICES = {"aiq", "ui"}  # AI-Q's harness: opt in with features.aiq
-TT_MODEL_GIT = "git+https://github.com/tenstorrent/tt-model-manager"
-COHOST_TT_MODEL = f"{TT_MODEL_GIT}@main"
-"""tt-model for the published cohost bundles (runtime base_image, tt_cohost, packages, lock)."""
-PROFILES_TT_MODEL = f"{TT_MODEL_GIT}@raahem/cohost-mixed-groups"
-"""tt-model for the older cohost bundles whose runtime lists profiles (Ornith-122B, Qwen3.8-27B)."""
+TT_MIN = (1, 3, 0)
+"""The oldest tt that serves every recipe's bundles: its tt-model pin runs cohost bundles."""
 INSTALL = {
     "docker": "install Docker Engine with the Compose plugin (https://docs.docker.com/engine/install/)",
     "git": "install git (needed once to clone AI-Q into external/aiq)",
-    "tt": "install the Tenstorrent CLI, tt >= 1.2.1 (`tt self update --yes` if already installed)",
-    "tt-model": f"cohost bundles need tt-model from main: `uv tool install --force {COHOST_TT_MODEL}`",
+    "tt": f"install the Tenstorrent CLI, tt >= {'.'.join(map(str, TT_MIN))} "
+    "(`tt self update --yes` if already installed)",
     "hf": "`uv tool install huggingface_hub` (for the recipe's prefetch snapshots)",
 }
 
@@ -79,7 +77,8 @@ def model_cache() -> Path:
 
 
 def missing_tools(recipe: Recipe, up: dict[str, bool] | None = None) -> list[str]:
-    """Commands `ttdr up` will call that aren't on PATH: models already serving need none."""
+    """Commands `ttdr up` will call that aren't on PATH, or (tt) too old to serve its bundles:
+    models already serving need none."""
     up = up or {}
     served = recipe.served()
     cohosted = {c for m in served.values() for c in m.cohosts}
@@ -87,10 +86,12 @@ def missing_tools(recipe: Recipe, up: dict[str, bool] | None = None) -> list[str
     for name, m in served.items():
         if up.get(name) or name in cohosted or not m.bundle:
             continue
-        need.add("tt-model" if m.cohosts else "tt")
+        need.add("tt")
         if m.prefetch:
             need.add("hf")
     missing = {t for t in need if not shutil.which(t)}
+    if "tt" in need - missing and tt_version() < TT_MIN:
+        missing.add("tt")
     compose = ["docker", "compose", "version"]  # the Compose plugin too
     if (
         "docker" not in missing
@@ -139,6 +140,13 @@ def _run(cmd: list[str], log) -> None:
     subprocess.run(cmd, check=True)
 
 
+def tt_version() -> tuple[int, ...]:
+    """The installed tt's version ("tt 1.3.1" -> (1, 3, 1)); () when it doesn't say."""
+    out = subprocess.run(["tt", "--version"], capture_output=True, text=True, check=False).stdout
+    found = re.search(r"(\d+)\.(\d+)\.(\d+)", out)
+    return tuple(map(int, found.groups())) if found else ()
+
+
 def device_ids(chips: str) -> str:
     """tt-model's --device-id from a recipe's chips: "0-1" -> "0,1", "2" -> "2"."""
     ids: list[int] = []
@@ -148,34 +156,18 @@ def device_ids(chips: str) -> str:
     return ",".join(map(str, ids))
 
 
-def serve_hint(log: Path) -> str | None:
-    """What to do about a failed serve the log explains: a tt-model that doesn't know the
-    bundle's cohost runtime names its keys as invalid (every build calls itself 0.1.0). Bundles
-    whose runtime lists profiles need the mixed-groups branch; the published ones need main."""
-    text = log.read_text(errors="replace") if log.exists() else ""
-    if "not valid for kind cohost" not in text:
-        return None
-    if "'profiles'" in text:
-        return (
-            "this cohost bundle needs tt-model with runtime profiles: "
-            f"`uv tool install --force {PROFILES_TT_MODEL}`"
-        )
-    return INSTALL["tt-model"]
-
-
 def serve_command(m: Model) -> list[str]:
+    """`tt serve` for a model's bundle, a cohost group included. --detach: back once the
+    container holds its chips; serve_models waits for the models. tt-model's own --device-id
+    and the server's args pass through after `--`."""
     port = str(urlparse(m.url).port)
-    pin = ["--device-id", device_ids(m.chips)] if m.chips else []
     profile = ["--profile", m.profile] if m.profile else []
-    if m.cohosts:  # `tt serve` refuses cohost bundles
-        return ["tt-model", "serve", m.bundle, "--port", port, "--detach", *pin, *profile]
-    extra = [*pin, *profile]
+    extra = ["--device-id", device_ids(m.chips)] if m.chips else []
     if m.chat_template:
         extra += ["--chat-template", f"/hf/{TEMPLATE_DIR}/{Path(m.chat_template).name}"]
     extra += m.serve_args
-    # --detach: back once the container holds its chips; serve_models waits for the models.
     tail = ["--", *extra] if extra else []
-    return ["tt", "serve", m.bundle, "--yes", "--port", port, "--detach", *tail]
+    return ["tt", "serve", m.bundle, "--yes", "--port", port, "--detach", *profile, *tail]
 
 
 def app_services(recipe: Recipe) -> list[str]:
@@ -238,9 +230,8 @@ LOGS = Path("data/logs")
 def _start_together(todo: list[tuple[str, Model]]) -> dict[str, tuple[subprocess.Popen, Path]]:
     """Start models pinned to their own chips all at once, so their downloads and loads
     overlap: {model: (its tt serve, its log)}."""
-    if any(not m.cohosts for _, m in todo):
-        # `tt serve` installs tt-model on first use; do that once, not in every serve at once.
-        subprocess.run(["tt", "model", "package", "--help"], check=True, capture_output=True)
+    # `tt serve` installs tt-model on first use; do that once, not in every serve at once.
+    subprocess.run(["tt", "model", "package", "--help"], check=True, capture_output=True)
     LOGS.mkdir(parents=True, exist_ok=True)
     starts = {}
     for name, m in todo:
@@ -305,18 +296,16 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
         if n in exited:
             progress.pointer(
                 f"{labels[n]}: its container exited while loading; "
-                "`docker logs $(docker ps -lq --filter label=org.tenstorrent.tt-model)`"
+                f"`tt model logs {shown[n].bundle}`"
             )
             continue
         progress.pointer(f"{labels[n]} did not start; the end of {progress.shown(starts[n][1])}:")
         progress.tail(starts[n][1])
-        if hint := serve_hint(starts[n][1]):
-            progress.pointer(hint)
     if failed:
         raise SystemExit(1)
     if late:
         logs = "; ".join(
-            f"`{'tt-model logs' if shown[n].cohosts else 'tt model logs'} {shown[n].bundle} --follow`" for n in late
+            f"`tt model logs {shown[n].bundle} --follow`" for n in late
         )
         progress.pointer(f"not answering after {progress.duration(timeout_s)}: {logs}")
         raise SystemExit(1)
@@ -501,9 +490,7 @@ def down(recipe: Recipe, keep_models: bool = False) -> None:
                 board.set(name, detail="not running", state="done")
                 continue
             with (LOGS / "stop.log").open("a") as out:
-                # the same tool that served it: `tt-model` for cohost bundles (serve_command)
-                stop = ["tt-model" if m.cohosts else "tt", *([] if m.cohosts else ["model"])]
-                stop += ["stop", m.bundle]
+                stop = ["tt", "model", "stop", m.bundle]
                 code = subprocess.run(stop, stdout=out, stderr=out, check=False).returncode
             if code:  # keep stopping the others
                 board.set(name, detail=f"see {progress.shown(LOGS / 'stop.log')}", state="failed")

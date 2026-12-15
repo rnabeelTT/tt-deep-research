@@ -1,8 +1,7 @@
 extends = "../recipe.toml"
-description = "Ornith 1.5 35B (reads page images) on chips 0-1, embedder on 2, reranker on 3, served with tt alone (no tt-model). For when search must never slow the LLM or many people use it at once (32 conversations); a few fewer right answers and weaker reports than the default in our tests, and slower per question"
+description = "Ornith 1.5 35B (reads page images) on chips 0-1, embedder on 2, reranker on 3. For when search must never slow the LLM or many people use it at once (32 conversations); a few fewer right answers and weaker reports than the default in our tests, and slower per question"
 
-# The default until 2026-12: three bundles on their own chips, so search never slows generation and
-# nothing needs the cohost tt-model. In the 2026-12 A/B it answered fewer short questions than the
+# The default until 2026-12: three bundles on their own chips, so search never slows generation. In the 2026-12 A/B it answered fewer short questions than the
 # default (22 of 36 against 26) and wrote weaker reports (docs/LOG.md).
 [models.ornith]
 bundle = "raahemnabeel/ornith-1.5-35b-a3b"

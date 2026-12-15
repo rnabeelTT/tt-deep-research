@@ -1,5 +1,5 @@
 version = "0.3.0"
-description = "Recommended. Qwen3.8-27B (reads page images), the embedder and the reranker as one bundle on all four chips: the best reports and by far the fastest research in our tests (median 77 s a question). 262K context, 8 conversations at once. Needs tt-model; the first start takes about 20 min"
+description = "Recommended. Qwen3.8-27B (reads page images), the embedder and the reranker as one bundle on all four chips: the best reports and by far the fastest research in our tests (median 77 s a question). 262K context, 8 conversations at once. The first start takes about 20 min"
 
 # Models: a registry. `kind` decides the client (chat, embed, decide); `[roles]` decides the job.
 # Swap a model by pointing a role at another entry (see recipes/*.toml overlays).
@@ -11,7 +11,7 @@ description = "Recommended. Qwen3.8-27B (reads page images), the embedder and th
 # finished jobs 2-9x sooner than every other LLM (docs/LOG.md). Against recipes/ornith-35b.toml:
 #   + reads page images like it, writes better reports, takes about half the time a job
 #   - 8 sequences at once (Ornith: 32 on its own chips); a busy embedder or reranker slows decode about 3x
-#   - needs tt-model (main) and a first boot of about 17 minutes while the caches fill
+#   - a first boot of about 17 minutes while the caches fill
 # Overlays that serve the LLM on its own chips set `cohosts = []`.
 [models.ornith]
 kind = "chat"
@@ -22,7 +22,7 @@ url = "http://localhost:8000/v1"
 sampling = { temperature = 0.6, top_p = 0.95, top_k = 20 }
 reasoning = "enable_thinking"
 chips = "0-3"
-cohosts = ["qwen3vl_embed", "reranker"]   # `ttdr up` serves the bundle with tt-model, not tt
+cohosts = ["qwen3vl_embed", "reranker"]   # served with the LLM, in its bundle
 serve_order = 0
 max_state_tokens = 8192   # the LLM checks claims (decide): it reads the whole passage at once
 
