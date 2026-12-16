@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -461,3 +462,65 @@ def test_a_download_it_cannot_size_leaves_the_bar_to_time(monkeypatch, tmp_path)
     weights = stack.Weights("ns/bundle")
     assert weights.progress() == (0, 0)
     assert weights.unknown  # and it doesn't ask again
+
+
+def test_the_app_images_are_tagged_by_what_they_are_built_from(monkeypatch, tmp_path):
+    from ttdr import stack
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("TTDR_VERSION", raising=False)
+    (tmp_path / "src/ttdr").mkdir(parents=True)
+    (tmp_path / "src/ttdr/ui_server.py").write_text("v1")
+    first = stack.app_version()
+    (tmp_path / "src/ttdr/__pycache__").mkdir()
+    (tmp_path / "src/ttdr/__pycache__/ui_server.pyc").write_text("compiled")
+    assert stack.app_version() == first and re.fullmatch(r"[0-9a-f]{12}", first)
+    (tmp_path / "src/ttdr/ui_server.py").write_text("v2")
+    assert stack.app_version() != first
+    assert stack.compose_env(RECIPE)["TTDR_VERSION"] == stack.app_version()
+    monkeypatch.setenv("TTDR_VERSION", "ab-llm")  # set by hand: kept
+    assert stack.compose_env(RECIPE)["TTDR_VERSION"] == "ab-llm"
+
+
+@pytest.mark.parametrize("staged, stamp, recloned", [
+    (True, "old", True),
+    (True, None, True),  # cloned before the stamp existed
+    (True, "current", False),
+    (False, "old", False),  # a checkout's clone may hold work: a note instead
+])
+def test_the_ai_q_source_is_cloned_again_when_its_patches_change(
+    monkeypatch, tmp_path, capsys, staged, stamp, recloned
+):
+    from ttdr import home, stack
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "patches/aiq").mkdir(parents=True)
+    (tmp_path / "patches/aiq/0001-a.patch").write_text("a")
+    (tmp_path / "external/aiq").mkdir(parents=True)
+    (tmp_path / "external/aiq/work").write_text("x")
+    if staged:
+        (tmp_path / home.STAMP).write_text("")
+    if stamp:
+        current = stack.aiq_patches()
+        (tmp_path / stack.AIQ_PATCHED).write_text(current if stamp == "current" else "0" * 12)
+    ran = []
+    monkeypatch.setattr(stack, "LOGS", tmp_path)
+    monkeypatch.setattr(stack, "_logged", lambda cmd, path: ran.append(cmd))
+    stack._aiq_source()
+    assert bool(ran) == recloned and (tmp_path / "external/aiq/work").exists() != recloned
+    assert ("rm -rf external/aiq" in capsys.readouterr().err) == (not staged)
+
+
+def test_images_an_earlier_ttdr_built_are_removed(monkeypatch):
+    from ttdr import stack
+
+    calls = []
+
+    def run(cmd, **_):
+        calls.append(cmd)
+        listed = "ttdr/ui:0123456789ab ttdr/ui:caceb0301272 ttdr/ui:dev ttdr/engine:ab-llm"
+        return type("Done", (), {"stdout": listed})()
+
+    monkeypatch.setattr(stack.subprocess, "run", run)
+    stack._prune_images("caceb0301272")
+    assert calls[-1] == ["docker", "image", "rm", "ttdr/ui:0123456789ab"]

@@ -7,6 +7,7 @@ follows the recipe: models its roles use, app services its features enable.
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -18,7 +19,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from ttdr import aiq_config, boot, health, ports, progress
+from ttdr import aiq_config, boot, health, home, ports, progress
 from ttdr.recipe import Model, Recipe
 
 TEMPLATE_DIR = "ttdr"
@@ -524,6 +525,69 @@ def wait(urls: dict[str, str], timeout_s: float = 600) -> dict[str, bool]:
     return status
 
 
+BUILT_FROM = (
+    "src/ttdr", "docker", "workers", "patches", "scripts/setup-aiq.sh",
+    "pyproject.toml", "uv.lock", "README.md", "hatch_build.py", ".dockerignore",
+)
+"""What the app images are built from (compose.yaml's build contexts)."""
+AIQ_PATCHED = Path("external/aiq/.ttdr-patches")
+"""The patch set external/aiq was cloned with: scripts/setup-aiq.sh writes aiq_patches() there."""
+HASHED = re.compile(r"[0-9a-f]{12}")
+
+
+def _digest(files: list[Path], named: bool = False) -> str:
+    """The first 12 hex digits of a SHA-256 over FILES' bytes (and, if NAMED, their paths)."""
+    h = hashlib.sha256()
+    for f in files:
+        if named:
+            h.update(f"{f}\0".encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+def app_version() -> str:
+    """The app images' tag: a digest of the files they are built from, so a new ttdr (a new
+    pin) builds its own images instead of running the ones an earlier one built."""
+    files = []
+    for top in map(Path, BUILT_FROM):
+        found = sorted(top.rglob("*")) if top.is_dir() else [top]
+        files += [f for f in found if f.is_file() and "__pycache__" not in f.parts]
+    return _digest(files, named=True)
+
+
+def aiq_patches() -> str:
+    """The AI-Q patch set's digest, as scripts/setup-aiq.sh computes it."""
+    files = [*sorted(Path("patches/aiq").glob("*.patch")), Path("scripts/setup-aiq.sh")]
+    return _digest([f for f in files if f.is_file()])
+
+
+def _aiq_source() -> None:
+    """external/aiq cloned with the current patches. A staged home's clone is ttdr's own and is
+    cloned again when the patches changed; a checkout's may hold work, so it only gets a note."""
+    aiq = AIQ_PATCHED.parent
+    if aiq.exists() and (AIQ_PATCHED.read_text().strip() if AIQ_PATCHED.exists() else "") != aiq_patches():
+        if Path(home.STAMP).exists():
+            shutil.rmtree(aiq)
+        else:
+            progress.note("external/aiq has other patches than patches/aiq: "
+                          "`rm -rf external/aiq && scripts/setup-aiq.sh` to rebuild the UI from these")
+    if not aiq.exists():
+        with progress.step("AI-Q source") as detail:
+            _logged(["scripts/setup-aiq.sh"], LOGS / "setup-aiq.log")
+            detail("cloned and patched")
+
+
+def _prune_images(current: str) -> None:
+    """Remove app images an earlier ttdr built (digest tags), unless a container still uses them."""
+    listed = subprocess.run(
+        ["docker", "images", "--format", "{{.Repository}}:{{.Tag}}", "--filter", "reference=ttdr/*"],
+        capture_output=True, text=True, check=False,
+    ).stdout.split()
+    old = [i for i in listed if HASHED.fullmatch(i.rsplit(":", 1)[-1]) and not i.endswith(f":{current}")]
+    if old:
+        subprocess.run(["docker", "image", "rm", *old], capture_output=True, check=False)
+
+
 def compose_env(
     recipe: Recipe, path: Path | None = None, chosen: dict[str, int] | None = None
 ) -> dict[str, str]:
@@ -541,6 +605,7 @@ def compose_env(
         "AIQ_AUTO_TOOL_CHOICE": "1" if recipe.features.auto_tool_choice else "0",
         "TTDR_UID": str(os.getuid()),
         "TTDR_GID": str(os.getgid()),
+        "TTDR_VERSION": os.environ.get("TTDR_VERSION") or app_version(),
         **{var: str(chosen[n]) for n, var in PORT_ENV.items() if n in chosen},
     }
     ocr = recipe.role("ocr")
@@ -616,12 +681,10 @@ def _start(recipe: Recipe, build: bool, log, path: Path | None) -> tuple[dict[st
     serve_models(recipe, log, name=name_of(path) if path else "")
     progress.heading("Starting the app", phase="App")
     LOGS.mkdir(parents=True, exist_ok=True)
-    if not Path("external/aiq").exists():
-        with progress.step("AI-Q source") as detail:
-            _logged(["scripts/setup-aiq.sh"], LOGS / "setup-aiq.log")
-            detail("cloned and patched")
+    _aiq_source()
     aiq_config.write(recipe)
-    write_env(compose_env(recipe, path, chosen))
+    env = compose_env(recipe, path, chosen)
+    write_env(env)
     for d in ("data/corpus/library", "data/aiq/app"):  # else Docker creates them as root
         Path(d).mkdir(parents=True, exist_ok=True)
     services = app_services(recipe)
@@ -632,6 +695,8 @@ def _start(recipe: Recipe, build: bool, log, path: Path | None) -> tuple[dict[st
             ["docker", "compose", "--profile", "app", "up", "-d", *flags, *services],
             LOGS / "compose.log",
         )
+    if version := env.get("TTDR_VERSION"):
+        _prune_images(version)
     urls = {"engine": recipe.services.mcp}
     urls |= {s: f"http://127.0.0.1:{chosen[APP[s][0]]}{APP[s][1]}" for s in services if APP[s]}
     return wait(urls), chosen
