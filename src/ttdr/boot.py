@@ -72,6 +72,15 @@ class Boot:
     def at(self, name: str) -> str:
         return STAGES[self.stage[name]]
 
+    def fraction(self, name: str) -> float:
+        """How far NAME is through its boot: the stages it has passed of all of them, a download
+        filling its own stage by the percent tt serve shows."""
+        at = self.stage[name]
+        part = 0.0
+        if STAGES[at] == "downloading" and (found := re.search(r" (\d+)%$", self.detail[name])):
+            part = int(found.group(1)) / 100
+        return min(1.0, (at + part) / (len(STAGES) - 1))
+
     def reach(self, stage: str, names=None, detail: str | None = None) -> None:
         """Move NAMES (all by default) on to STAGE, never back; a new stage drops the old detail."""
         to = STAGES.index(stage)

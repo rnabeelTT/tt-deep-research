@@ -380,3 +380,32 @@ def test_up_stops_waiting_when_a_loading_container_exits(monkeypatch):
     with pytest.raises(SystemExit):
         stack._watch(r, shown, {}, {}, timeout_s=1800)
     assert next(clock) < 600  # a few checks (the fake clock moves on every read), not 1,800 s of them
+
+
+def test_up_serves_then_starts_the_app_and_waits_for_each_endpoint(monkeypatch, tmp_path, capsys):
+    """`ttdr up` end to end with its models served and the app's endpoints answering: every
+    endpoint is checked the way it is in a real run (the engine by an MCP handshake)."""
+    from ttdr import stack
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "external/aiq").mkdir(parents=True)
+    asked = []
+
+    def answer(req: httpx.Request) -> httpx.Response:
+        asked.append(req.method)
+        return httpx.Response(200)
+
+    real_client = httpx.Client
+    monkeypatch.setattr(stack.httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(answer), **kw))
+    monkeypatch.setattr(stack, "place", lambda r: (r, {"ui": 3000, "api": 8200}))
+    monkeypatch.setattr(stack, "serve_models", lambda *a, **k: None)
+    monkeypatch.setattr(stack.aiq_config, "write", lambda r: None)
+    monkeypatch.setattr(stack, "write_env", lambda env: None)
+    monkeypatch.setattr(stack, "compose_env", lambda *a: {})
+    monkeypatch.setattr(stack, "_logged", lambda cmd, path: None)
+    monkeypatch.setattr(stack, "APP", {"ui-deepagents": ("ui", "/"), "deepagents": ("api", "/ok")})
+    monkeypatch.setattr(stack, "app_services", lambda r: ["ui-deepagents", "deepagents"])
+    status, _ = stack.up(RECIPE, False, lambda m: None)
+    assert status == {"engine": True, "ui-deepagents": True, "deepagents": True}
+    assert "POST" in asked  # the engine's handshake
+    assert "✓ engine" in capsys.readouterr().err

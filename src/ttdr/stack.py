@@ -218,7 +218,7 @@ def serve_models(recipe: Recipe, log, timeout_s: float = 1800, name: str = "") -
     pinned = all(m.chips for _, m in todo)
     if not shown:
         return
-    progress.heading(f"Serving the {name} recipe" if name else "Serving the recipe's models")
+    progress.heading(f"Serving the {name} recipe" if name else "Serving the recipe's models", phase="Models")
     if todo:
         how = ("on its chips" if len(todo) == 1 else "each on its own chips") if pinned else "tt picks the chips, one at a time"
         progress.note(
@@ -290,7 +290,7 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
         b = boots[n]
         for r in running(n):
             extra = b.detail[r] or (b.dram if r == n else "")  # the group's DRAM on its host's row
-            board.set(r, detail=chips[r], stage=b.at(r), extra=extra)
+            board.set(r, detail=chips[r], stage=b.at(r), extra=extra, fraction=b.fraction(r))
 
     def overdue(r: str) -> bool:
         n, now = host[r], time.time()
@@ -490,11 +490,22 @@ def up(
     recipe: Recipe, build: bool, log, path: Path | None = None
 ) -> tuple[dict[str, bool], dict[str, int]]:
     """RECIPE with its own ports (`recipe.load(path, moved=False)`): `ttdr up` places them."""
+    progress.phases("Models", "App")
+    try:
+        status, chosen = _start(recipe, build, log, path)
+    except SystemExit:
+        progress.finish(ok=False)
+        raise
+    progress.finish(ok=all(status.values()))
+    return status, chosen
+
+
+def _start(recipe: Recipe, build: bool, log, path: Path | None) -> tuple[dict[str, bool], dict[str, int]]:
     from ttdr.recipe import name_of
 
     recipe, chosen = place(recipe)
     serve_models(recipe, log, name=name_of(path) if path else "")
-    progress.heading("Starting the app")
+    progress.heading("Starting the app", phase="App")
     LOGS.mkdir(parents=True, exist_ok=True)
     if not Path("external/aiq").exists():
         with progress.step("AI-Q source") as detail:

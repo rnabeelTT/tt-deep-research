@@ -1,6 +1,6 @@
 import pytest
 
-from ttdr.boot import Boot
+from ttdr.boot import STAGES, Boot
 
 SERVE_LOG = """\
 warning: raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl is not a verified community bundle.
@@ -164,3 +164,18 @@ def test_a_single_model_boot_reads_vllm_lines():
     ]:
         boot.feed(line)
         assert boot.at("ornith") == stage
+
+
+def test_the_bar_moves_a_stage_at_a_time_and_fills_a_download_by_its_percent():
+    boot = Boot(NAMES)
+    assert boot.fraction("ornith") == 0.0
+    _feed(boot, SERVE_LOG, upto="weights Qwen")
+    at_download = boot.fraction("ornith")
+    _feed(boot, SERVE_LOG, upto="34%")
+    step = 1 / (len(STAGES) - 1)
+    assert boot.fraction("ornith") == pytest.approx(at_download + 0.34 * step)
+    _feed(boot, SERVE_LOG + CONTAINER_LOG)
+    fractions = [boot.fraction(n) for n in NAMES]
+    assert all(at_download < f <= 1.0 for f in fractions)
+    boot.reach("server up")
+    assert {boot.fraction(n) for n in NAMES} == {1.0}

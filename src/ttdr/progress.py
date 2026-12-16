@@ -1,7 +1,8 @@
 """Progress on stderr in tt's design language, so `tt launch deep-research` reads as one tool:
-a purple spinner on what is running, ✓ or ✗ with the time it took, dim details, and gutter
+a stepper over the phases (✓ done ── ◉ now ── ○ next) and a purple rule per phase, a purple
+spinner and bar on what is running, ✓ or ✗ with the time it took, dim details, and gutter
 lines (○ a note, → where to look). Without a terminal: plain lines, one per stage a row reaches
-and one per finished row, no motion."""
+and one per finished row, no motion, no bars."""
 
 import sys
 import time
@@ -11,10 +12,13 @@ from typing import Self
 
 from rich.console import Console, Group
 from rich.live import Live
+from rich.rule import Rule
 from rich.text import Text
 
 ACCENT = "color(99)"  # Tenstorrent purple, as in tt's theme
 FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+BAR_WIDTH = 10
+EIGHTHS = " ▏▎▍▌▋▊▉"  # a bar fills by eighths of a cell, as tt's does
 console = Console(stderr=True, highlight=False)
 
 
@@ -40,8 +44,62 @@ def shown(path: Path) -> str:
         return str(path)
 
 
-def heading(text: str) -> None:
-    console.print(Text(text, style="bold"))
+_phases: dict[str, str] = {}
+"""The phases of the command that is running, in order: title -> pending, active, done or failed."""
+
+
+def phases(*titles: str) -> None:
+    """Name the phases a command goes through: each heading then shows the stepper."""
+    _phases.clear()
+    _phases.update(dict.fromkeys(titles, "pending"))
+
+
+def heading(text: str, phase: str | None = None) -> None:
+    """A section: on a terminal the stepper (when PHASE is one of `phases`) and a purple rule."""
+    if phase in _phases:
+        for title in _phases:
+            if title == phase:
+                break
+            _phases[title] = "done"
+        _phases[phase] = "active"
+    if not _live():
+        console.print(Text(text, style="bold"))
+        return
+    if phase in _phases:
+        console.print(stepper())
+    console.print(Rule(Text(text, style=f"bold {ACCENT}"), align="left", style="dim"))
+
+
+def finish(ok: bool = True) -> None:
+    """The stepper once more as the record of the run: every phase done, or the current one failed."""
+    if any(state != "pending" for state in _phases.values()):  # else it stopped before its first phase
+        for title, state in _phases.items():
+            if state == "active":
+                _phases[title] = "done" if ok else "failed"
+            elif ok:
+                _phases[title] = "done"
+        if _live():
+            console.print(stepper())
+    _phases.clear()
+
+
+def stepper() -> Text:
+    """`✓ Models ── ◉ App ── ○ Ready`, as tt draws its phases."""
+    line = Text(no_wrap=True, overflow="crop")
+    looks = {"done": ("✓", "green"), "active": ("◉", f"bold {ACCENT}"), "failed": ("✗", "bold red")}
+    for i, (title, state) in enumerate(_phases.items()):
+        mark, style = looks.get(state, ("○", "dim"))
+        line.append(f"{mark} {title}", style=style)
+        if i < len(_phases) - 1:
+            line.append(" ── ", style="green" if state == "done" else "dim")
+    return line
+
+
+def bar(fraction: float) -> Text:
+    """`▕██████▍   ▏`: a purple bar, filled by eighths of a cell."""
+    full, part = divmod(round(max(0.0, min(1.0, fraction)) * BAR_WIDTH * 8), 8)
+    filled = "█" * full + (EIGHTHS[part] if part else "")
+    return Text.assemble(("▕", "dim"), (filled.ljust(BAR_WIDTH), ACCENT), ("▏", "dim"))
 
 
 def note(text: str) -> None:
@@ -59,9 +117,9 @@ def _live() -> bool:
 
 class Board:
     """Rows that progress together: running (spinner, ticking clock), done (✓, time taken)
-    or failed (✗). A running row may name its stage, shown with the time spent in it. On a
-    terminal the rows redraw in place; otherwise a row prints when it reaches a new stage and
-    once finished."""
+    or failed (✗). A running row may name its stage, shown with the time spent in it, and how far
+    along it is, shown as a bar. On a terminal the rows redraw in place; otherwise a row prints
+    when it reaches a new stage and once finished."""
 
     def __init__(self, labels: dict[str, str]):
         now = time.time()
@@ -72,6 +130,7 @@ class Board:
                 "detail": "",
                 "stage": "",
                 "extra": "",
+                "fraction": None,
                 "state": "running",
                 "began": now,
                 "since": now,
@@ -98,11 +157,14 @@ class Board:
         state: str | None = None,
         stage: str | None = None,
         extra: str | None = None,
+        fraction: float | None = None,
     ) -> None:
-        """A row reads DETAIL, then its STAGE while it runs, then EXTRA."""
+        """A row reads DETAIL, then (while it runs) a bar at FRACTION and its STAGE, then EXTRA."""
         row = self.rows[key]
         if detail is not None:
             row["detail"] = detail
+        if fraction is not None:
+            row["fraction"] = fraction
         if extra is not None:
             row["extra"] = extra
         if stage is not None and stage != row["stage"] and row["state"] == "running":
@@ -119,7 +181,10 @@ class Board:
         return self.rows[key]["state"]
 
     def _render(self) -> Group:
-        return Group(*(self._line(row) for row in self.rows.values()))
+        lines = [self._line(row) for row in self.rows.values()]
+        for line in lines:  # one terminal row each, as tt's live rows: a wrapped row would tear the redraw
+            line.no_wrap, line.overflow = True, "ellipsis"
+        return Group(*lines)
 
     def _line(self, row: dict) -> Text:
         now = time.time()
@@ -139,9 +204,13 @@ class Board:
             return Text.assemble(("✓ ", "green"), row["label"], (detail, "dim"), (took, "dim"))
         frame = FRAMES[int(now * 10) % len(FRAMES)]
         ticking = f"  {clock(now - row['began'])}"
-        return Text.assemble(
-            (f"{frame} ", ACCENT), (row["label"], "dim"), (detail + ticking, "dim")
-        )
+        line = Text.assemble((f"{frame} ", ACCENT), row["label"])
+        if row["fraction"] is None:
+            return line.append(detail + ticking, style="dim")
+        line.append(f"  {row['detail']}" if row["detail"] else "", style="dim")
+        line.append("  ").append_text(bar(row["fraction"]))
+        rest = " · ".join(filter(None, [stage, row["extra"]]))
+        return line.append(f" {rest}" if rest else "", style="dim").append(ticking, style="dim")
 
 
 @contextmanager
