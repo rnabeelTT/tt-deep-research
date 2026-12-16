@@ -5,7 +5,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from ttdr import health, recipe
+from ttdr import boot, health, recipe
 from ttdr.clients import client, connect
 
 RECIPE = recipe.load(Path(__file__).parents[1] / "recipe.toml", moved=False)  # not the ports a real `ttdr up` recorded
@@ -409,3 +409,11 @@ def test_up_serves_then_starts_the_app_and_waits_for_each_endpoint(monkeypatch, 
     assert status == {"engine": True, "ui-deepagents": True, "deepagents": True}
     assert "POST" in asked  # the engine's handshake
     assert "✓ engine" in capsys.readouterr().err
+
+
+def test_a_boot_keeps_each_models_stage_times_for_its_next_bar(monkeypatch, tmp_path):
+    stack, _ = _cohost_fakes(monkeypatch, tmp_path, BOOT)
+    stack.serve_models(RECIPE, lambda m: None)
+    took = json.loads((tmp_path / "data/boot-times.json").read_text())[RECIPE.llm.bundle]
+    assert set(took) == {"ornith", "qwen3vl_embed", "reranker"}
+    assert all(set(stages) == set(boot.BOOT[:-1]) for stages in took.values())

@@ -1,6 +1,6 @@
 import pytest
 
-from ttdr.boot import STAGES, Boot
+from ttdr.boot import BOOT, EXPECTED, Boot
 
 SERVE_LOG = """\
 warning: raahemnabeel/cohost-qwen38-27b-dflash-qwen3vl is not a verified community bundle.
@@ -166,16 +166,56 @@ def test_a_single_model_boot_reads_vllm_lines():
         assert boot.at("ornith") == stage
 
 
-def test_the_bar_moves_a_stage_at_a_time_and_fills_a_download_by_its_percent():
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_a_download_bar_is_the_percent_tt_serve_shows():
     boot = Boot(NAMES)
-    assert boot.fraction("ornith") == 0.0
-    _feed(boot, SERVE_LOG, upto="weights Qwen")
-    at_download = boot.fraction("ornith")
     _feed(boot, SERVE_LOG, upto="34%")
-    step = 1 / (len(STAGES) - 1)
-    assert boot.fraction("ornith") == pytest.approx(at_download + 0.34 * step)
-    _feed(boot, SERVE_LOG + CONTAINER_LOG)
-    fractions = [boot.fraction(n) for n in NAMES]
-    assert all(at_download < f <= 1.0 for f in fractions)
+    assert boot.fraction("ornith") == pytest.approx(0.34)
+
+
+def test_the_bar_is_the_time_spent_against_what_each_stage_took_last_time():
+    clock = Clock()
+    boot = Boot(NAMES, clock=clock)
+    took = dict.fromkeys(BOOT[:-1], 0.0) | {"loading weights": 100.0, "compiling": 300.0, "capturing traces": 100.0}
+    boot.reach("loading weights")
+    clock.now = 50
+    assert boot.fraction("ornith", took) == pytest.approx(50 / 500)
+    boot.reach("compiling")
+    clock.now = 50 + 150
+    assert boot.fraction("ornith", took) == pytest.approx((100 + 150) / 500)
+    clock.now = 50 + 3000  # a cold compile, ten times as long: nears the end of compiling, no further
+    assert boot.fraction("ornith", took) == pytest.approx(400 / 500)
+    assert boot.fraction("ornith", took) <= 400 / 500
     boot.reach("server up")
-    assert {boot.fraction(n) for n in NAMES} == {1.0}
+    assert boot.fraction("ornith", took) == 1.0
+
+
+def test_without_a_last_boot_the_bar_expects_a_warm_one():
+    clock = Clock()
+    boot = Boot(NAMES, clock=clock)
+    boot.reach("compiling")
+    passed = sum(EXPECTED[s] for s in BOOT[: BOOT.index("compiling")])
+    assert boot.fraction("ornith") == pytest.approx(passed / sum(EXPECTED.values()))
+
+
+def test_a_boot_records_what_each_stage_took_and_zero_for_the_ones_it_skipped():
+    clock = Clock()
+    boot = Boot(NAMES, clock=clock)
+    clock.now = 2
+    boot.reach("booting")  # image and container cached: never seen
+    clock.now = 20
+    boot.reach("loading weights")
+    clock.now = 155
+    boot.reach("compiling", ["ornith"])
+    took = boot.durations("ornith", end=260)
+    assert took["pulling the image"] == 0.0 and took["booting"] == 18.0
+    assert took["loading weights"] == 135.0 and took["compiling"] == 105.0
+    assert set(took) == set(BOOT[:-1])

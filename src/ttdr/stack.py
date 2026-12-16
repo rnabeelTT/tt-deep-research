@@ -286,11 +286,21 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
     def running(n: str) -> list[str]:
         return [r for r in groups[n] if board.state(r) == "running"]
 
+    took = _boot_times()  # each model's stages on its last boot: what its bar expects
+    expected = {r: took.get(shown[n].bundle or "", {}).get(r) for r, n in host.items()}
+
     def show(n: str) -> None:
         b = boots[n]
         for r in running(n):
             extra = b.detail[r] or (b.dram if r == n else "")  # the group's DRAM on its host's row
-            board.set(r, detail=chips[r], stage=b.at(r), extra=extra, fraction=b.fraction(r))
+            board.set(r, detail=chips[r], stage=b.at(r), extra=extra, fraction=b.fraction(r, expected[r]))
+
+    def ready(r: str) -> None:
+        board.set(r, detail=chips[r], extra="ready", state="done")
+        n = host[r]
+        if n in starts and shown[n].bundle:  # a whole boot we watched: the next one expects its times
+            took.setdefault(shown[n].bundle, {})[r] = boots[n].durations(r)
+            _save_boot_times(took)
 
     def overdue(r: str) -> bool:
         n, now = host[r], time.time()
@@ -326,7 +336,7 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
                     answering = {c.name.split(" ")[0] for c in asyncio.run(health.run(recipe)) if c.ok}
                     for r in answering & set(host):
                         if board.state(r) == "running":
-                            board.set(r, detail=chips[r], extra="ready", state="done")
+                            ready(r)
                     # a detached container that exits while loading would otherwise hold the wait to its timeout
                     listed = _running_bundles()
                     for n, m in shown.items():
@@ -369,6 +379,22 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
         )
         progress.pointer(f"not answering after {progress.duration(timeout_s)}: {logs}")
         raise SystemExit(1)
+
+
+BOOT_TIMES = Path("data/boot-times.json")
+"""Per bundle and model, the seconds each boot stage took on its last boot."""
+
+
+def _boot_times() -> dict[str, dict[str, dict[str, float]]]:
+    try:
+        return json.loads(BOOT_TIMES.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_boot_times(took: dict) -> None:
+    BOOT_TIMES.parent.mkdir(parents=True, exist_ok=True)
+    BOOT_TIMES.write_text(json.dumps(took, indent=1) + "\n")
 
 
 MCP_INIT = {

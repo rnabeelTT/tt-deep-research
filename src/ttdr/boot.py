@@ -2,12 +2,18 @@
 (weights, image, container) and the container's own (device, weights, compile, traces, server).
 
 A cohost bundle's runtime names the member each `cohost:` line is about, so its models get a
-stage each; tt's boot checklist reads the same lines (tt-cli c48cbf4). Pure: lines in, stages
-out. A line it doesn't know changes nothing, and a stage only moves forward, so an unfamiliar
-log leaves a row where it was rather than wrong.
+stage each; tt's boot checklist reads the same lines (tt-cli c48cbf4). Lines in, stages out (and
+when each was reached, by the clock it is given). A line it doesn't know changes nothing, and a
+stage only moves forward, so an unfamiliar log leaves a row where it was rather than wrong.
+
+How far a boot has got is time, not a count of stages: each stage weighs what it took on the
+model's last boot (`durations`, kept by `ttdr up`), or EXPECTED before there is one.
 """
 
+import math
 import re
+import time
+from collections.abc import Callable
 
 STAGES = (
     "starting",
@@ -23,6 +29,21 @@ STAGES = (
     "server up",
 )
 """In boot order. `booting`: the container runs but its log says nothing we know yet."""
+
+BOOT = STAGES[STAGES.index("pulling the image") :]
+"""The stages a bar times: everything after the download, which shows its own percent."""
+
+EXPECTED = {
+    "pulling the image": 30.0,
+    "starting the container": 5.0,
+    "booting": 15.0,
+    "opening the device": 5.0,
+    "loading weights": 60.0,
+    "compiling": 120.0,
+    "capturing traces": 30.0,
+    "starting its server": 15.0,
+}
+"""Seconds per stage before a model has booted once (a warm cohost boot, 2026-12-16, rounded)."""
 
 # tt serve's own output (data/logs/serve-<model>.log)
 WEIGHTS = re.compile(r"^\s*(✓\s+)?weights (\S+?)@")
@@ -51,6 +72,16 @@ AFTER = {"load": "compiling", "load_model": "compiling", "compile": "capturing t
          "traces captured": "starting its server"}  # a member's line: what it does next
 
 
+def _within(spent: float, expected: float) -> float:
+    """The share of a stage's EXPECTED seconds to show after SPENT: as spent up to 80% of it, then
+    slowing so an overrun nears the stage's end without reaching it."""
+    if expected <= 0:
+        return 0.0
+    if spent <= 0.8 * expected:
+        return max(spent, 0.0)
+    return expected * (1 - 0.2 * math.exp(-(spent - 0.8 * expected) / (0.2 * expected)))
+
+
 def _words(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
@@ -62,9 +93,11 @@ class Boot:
     NAMES gives each model the words its member may go by: its recipe key, kind and model id
     (`cohost: rerank ...` is the model whose kind is rerank; `qwen38` is Qwen/Qwen3.8-27B)."""
 
-    def __init__(self, names: dict[str, list[str]]):
+    def __init__(self, names: dict[str, list[str]], clock: Callable[[], float] = time.monotonic):
         self.names = {n: [w for w in map(_words, words) if w] for n, words in names.items()}
+        self.clock = clock
         self.stage = dict.fromkeys(names, 0)
+        self.entered = {n: {STAGES[0]: clock()} for n in names}  # stage -> when the model reached it
         self.detail = dict.fromkeys(names, "")
         self.dram = ""
         self.cohost = len(names) > 1
@@ -72,14 +105,33 @@ class Boot:
     def at(self, name: str) -> str:
         return STAGES[self.stage[name]]
 
-    def fraction(self, name: str) -> float:
-        """How far NAME is through its boot: the stages it has passed of all of them, a download
-        filling its own stage by the percent tt serve shows."""
-        at = self.stage[name]
-        part = 0.0
-        if STAGES[at] == "downloading" and (found := re.search(r" (\d+)%$", self.detail[name])):
-            part = int(found.group(1)) / 100
-        return min(1.0, (at + part) / (len(STAGES) - 1))
+    def fraction(self, name: str, expected: dict[str, float] | None = None) -> float:
+        """How far NAME is through its boot. Downloading: the percent tt serve shows. Then time:
+        the stages passed and the time in this one, each stage weighing its EXPECTED seconds
+        (EXPECTED by default). A stage that runs long slows toward the end of its share, never
+        past it."""
+        stage = STAGES[self.stage[name]]
+        if stage == "downloading":
+            found = re.search(r" (\d+)%$", self.detail[name])
+            return int(found.group(1)) / 100 if found else 0.0
+        if stage == "server up":
+            return 1.0
+        weights = [max((expected or EXPECTED).get(s, 0.0), 0.0) for s in BOOT[:-1]]
+        if not sum(weights):
+            weights = [1.0] * len(weights)
+        if stage not in BOOT:  # starting
+            return 0.0
+        at = BOOT.index(stage)
+        spent = self.clock() - self.entered[name][stage]
+        return (sum(weights[:at]) + _within(spent, weights[at])) / sum(weights)
+
+    def durations(self, name: str, end: float | None = None) -> dict[str, float]:
+        """Seconds NAME spent in each boot stage it reached, the last until END (now): what its
+        next boot's bar expects. A stage it skipped (cached, say) took 0."""
+        reached = sorted(self.entered[name].items(), key=lambda item: item[1])
+        ends = [when for _, when in reached[1:]] + [self.clock() if end is None else end]
+        took = {stage: round(stop - when, 1) for (stage, when), stop in zip(reached, ends)}
+        return {stage: took.get(stage, 0.0) for stage in BOOT[:-1]}
 
     def reach(self, stage: str, names=None, detail: str | None = None) -> None:
         """Move NAMES (all by default) on to STAGE, never back; a new stage drops the old detail."""
@@ -87,6 +139,7 @@ class Boot:
         for n in self.stage if names is None else names:
             if to > self.stage[n]:
                 self.stage[n], self.detail[n] = to, ""
+                self.entered[n][stage] = self.clock()
             if detail is not None and to == self.stage[n]:
                 self.detail[n] = detail
 
