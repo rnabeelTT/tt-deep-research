@@ -482,6 +482,24 @@ def test_the_app_images_are_tagged_by_what_they_are_built_from(monkeypatch, tmp_
     assert stack.compose_env(RECIPE)["TTDR_VERSION"] == "ab-llm"
 
 
+def test_image_tag_says_which_images_this_ttdr_runs(monkeypatch, tmp_path):
+    """tt compares it with the running app's images to tell an app an earlier ttdr started."""
+    from typer.testing import CliRunner
+
+    from ttdr import cli, stack
+
+    monkeypatch.chdir(tmp_path)  # ttdr enters its home: restored afterwards
+    monkeypatch.setenv("PWD", str(tmp_path))
+    monkeypatch.setenv("TTDR_HOME", str(tmp_path))
+    monkeypatch.delenv("TTDR_VERSION", raising=False)
+    (tmp_path / "src/ttdr").mkdir(parents=True)
+    (tmp_path / "src/ttdr/ui_server.py").write_text("v1")
+    result = CliRunner().invoke(cli.app, ["image-tag"])
+    assert result.exit_code == 0 and result.output == stack.app_version() + "\n"
+    monkeypatch.setenv("TTDR_VERSION", "ab-llm")
+    assert CliRunner().invoke(cli.app, ["image-tag"]).output == "ab-llm\n"
+
+
 @pytest.mark.parametrize("staged, stamp, recloned", [
     (True, "old", True),
     (True, None, True),  # cloned before the stamp existed

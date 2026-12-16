@@ -555,6 +555,11 @@ def app_version() -> str:
     return _digest(files, named=True)
 
 
+def image_tag() -> str:
+    """The tag `ttdr up` gives the app images: TTDR_VERSION if set, else app_version()."""
+    return os.environ.get("TTDR_VERSION") or app_version()
+
+
 def aiq_patches() -> str:
     """The AI-Q patch set's digest, as scripts/setup-aiq.sh computes it."""
     files = [*sorted(Path("patches/aiq").glob("*.patch")), Path("scripts/setup-aiq.sh")]
@@ -605,7 +610,7 @@ def compose_env(
         "AIQ_AUTO_TOOL_CHOICE": "1" if recipe.features.auto_tool_choice else "0",
         "TTDR_UID": str(os.getuid()),
         "TTDR_GID": str(os.getgid()),
-        "TTDR_VERSION": os.environ.get("TTDR_VERSION") or app_version(),
+        "TTDR_VERSION": image_tag(),
         **{var: str(chosen[n]) for n, var in PORT_ENV.items() if n in chosen},
     }
     ocr = recipe.role("ocr")

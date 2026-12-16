@@ -29,7 +29,7 @@ app.command()(verify)
 @app.callback()
 def main(ctx: typer.Context) -> None:
     """Deep research on a Tenstorrent QB2."""
-    home.enter(refresh=ctx.invoked_subcommand in ("up", "recipes"))
+    home.enter(refresh=ctx.invoked_subcommand in ("up", "recipes", "image-tag"))
 
 
 @app.command("mcp")
@@ -142,6 +142,15 @@ def recipes_cmd(
             r["description"] or "",
         )
     Console().print(table)
+
+
+@app.command("image-tag")
+def image_tag_cmd() -> None:
+    """The tag `ttdr up` gives the app images. A running app whose images carry another tag
+    was started by an earlier ttdr: `ttdr up` replaces it."""
+    from ttdr import stack
+
+    print(stack.image_tag())
 
 
 @app.command("aiq-config")
