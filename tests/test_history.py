@@ -1,35 +1,17 @@
+import asyncio
+
 import pytest
 from starlette.testclient import TestClient
 
 from ttdr import ui_server
-from ttdr.history import OWNER, ChatHistory
+from ttdr.history import OWNER, ChatHistory, exchanges
 
 ALICE, BOB = {OWNER: "alice-browser-1"}, {OWNER: "bob-browser-22"}
 
 
-class FakeRedis:
-    def __init__(self):
-        self.strings, self.hashes = {}, {}
-
-    async def get(self, key):
-        return self.strings.get(key)
-
-    async def set(self, key, value):
-        self.strings[key] = value
-
-    async def hset(self, key, field, value):
-        self.hashes.setdefault(key, {})[field] = value
-
-    async def hvals(self, key):
-        return list(self.hashes.get(key, {}).values())
-
-    async def hdel(self, key, field):
-        self.hashes.get(key, {}).pop(field, None)
-
-
 @pytest.fixture
-def client():
-    app = ui_server.build(lambda *_: None, history=ChatHistory(FakeRedis()))
+def client(redis):
+    app = ui_server.build(lambda *_: None, history=ChatHistory(redis))
     with TestClient(app) as c:
         yield c
 
@@ -76,3 +58,34 @@ def test_a_conversation_must_match_its_path(client):
 def test_without_history_there_are_no_chat_routes():
     with TestClient(ui_server.build(lambda *_: None)) as c:
         assert c.get("/v1/chats", headers=ALICE).status_code == 404
+
+
+def test_a_job_and_a_conversation_are_found_whichever_browser_saved_them(redis):
+    history = ChatHistory(redis)
+    chat = {
+        "id": "c9",
+        "messages": [
+            {"role": "user", "content": "What was capex?"},
+            {
+                "role": "assistant",
+                "messageType": "agent_response",
+                "content": "",
+                "deepResearchJobId": "j0",
+            },
+            {"role": "assistant", "messageType": "deep_research_banner", "content": ""},
+            {"role": "user", "content": "And in 2019?"},
+            {
+                "role": "assistant",
+                "messageType": "agent_response",
+                "content": " $1.5B ",
+                "deepResearchJobId": "j1",
+            },
+        ],
+    }
+    asyncio.run(history.save("bob-browser-22", chat))
+    asyncio.run(history.save_state("bob-browser-22", {}))
+    assert asyncio.run(history.job("j1")) == ("And in 2019?", "$1.5B")
+    assert asyncio.run(history.job("j0", "not a valid owner!")) == ("What was capex?", "")
+    assert asyncio.run(history.job("j1", "alice-browser-1")) is None
+    assert asyncio.run(history.conversation("c9"))["id"] == "c9"
+    assert [(e.question, e.answer) for e in exchanges(chat)] == [("And in 2019?", " $1.5B ")]

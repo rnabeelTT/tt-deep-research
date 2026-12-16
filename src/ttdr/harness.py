@@ -393,9 +393,14 @@ class DeepAgentsHarness:
         return await library.catalog(self.recipe, self.corpora)
 
     async def run(
-        self, question: str, log=lambda _: None, events: Callable[[str, dict], None] | None = None
+        self,
+        question: str,
+        log=lambda _: None,
+        events: Callable[[str, dict], None] | None = None,
+        context: str = "",
     ) -> Result:
-        """EVENTS, if given, hears the run as it happens (see Progress)."""
+        """EVENTS, if given, hears the run as it happens (see Progress). CONTEXT, the conversation
+        so far for a follow-up (ttdr.chat.context), goes to the planner with the question."""
         stats: Counter = Counter()
         progress = Progress(events or (lambda *_: None))
         start = time.perf_counter()
@@ -420,7 +425,7 @@ class DeepAgentsHarness:
         agent = self.agent(tools, *budget, catalog=await self.catalog())
         final, seen, passages, notes = None, {}, {}, []
         async for namespace, mode, update in agent.astream(
-            {"messages": [{"role": "user", "content": question}]},
+            {"messages": [{"role": "user", "content": _with_context(question, context)}]},
             stream_mode=["updates", "tasks"],
             subgraphs=True,
             config={"recursion_limit": 500},
@@ -582,6 +587,15 @@ def _collect(msg, seen: dict, chars: int = 150) -> None:
     if getattr(msg, "type", "") == "tool":
         for eid, title, text in PASSAGE.findall(_content(msg)):
             seen.setdefault(eid, f"{title.strip()}: {' '.join(text.split())[:chars]}")
+
+
+def _with_context(question: str, context: str) -> str:
+    if not context:
+        return question
+    return (
+        f"{question}\n\nEarlier in this conversation (context only: research the question above, "
+        f"keeping the names, models and years the conversation settled on):\n\n{context}"
+    )
 
 
 def _clean(report: str) -> str:

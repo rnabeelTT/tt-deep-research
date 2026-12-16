@@ -1,0 +1,173 @@
+diff --git a/frontends/ui/src/features/chat/store.spec.ts b/frontends/ui/src/features/chat/store.spec.ts
+index 5760c44..50140a3 100644
+--- a/frontends/ui/src/features/chat/store.spec.ts
++++ b/frontends/ui/src/features/chat/store.spec.ts
+@@ -969,6 +969,71 @@ describe('useChatStore', () => {
+       expect(reportBanners[0].deepResearchBannerData?.bannerType).toBe('expired')
+     })
+ 
++    test('refreshDeepResearchSessionStatuses brings back an earlier expired report the backend holds again', async () => {
++      const conversation: Conversation = {
++        id: 'conv-revived',
++        userId: 'user-1',
++        title: 'Revived Report',
++        messages: [
++          {
++            id: 'msg-old',
++            role: 'assistant',
++            content: '# A380 report',
++            timestamp: new Date(),
++            messageType: 'agent_response',
++            deepResearchJobId: 'job-old',
++            deepResearchJobStatus: 'failure',
++            showViewReport: false,
++            deepResearchReportExpired: true,
++          },
++          {
++            id: 'banner-old',
++            role: 'assistant',
++            content: '',
++            timestamp: new Date(),
++            messageType: 'deep_research_banner',
++            deepResearchBannerData: { bannerType: 'expired', jobId: 'job-old' },
++          },
++          {
++            id: 'msg-new',
++            role: 'assistant',
++            content: 'follow-up',
++            timestamp: new Date(),
++            messageType: 'agent_response',
++            deepResearchJobId: 'job-new',
++            deepResearchJobStatus: 'success',
++            showViewReport: true,
++          },
++        ],
++        createdAt: new Date(),
++        updatedAt: new Date(),
++      }
++
++      mockDeepResearchApi.getJobStatus.mockImplementation(async (jobId: string) => ({
++        job_id: jobId,
++        status: 'success',
++        error: null,
++      }))
++
++      useChatStore.setState({
++        currentUserId: 'user-1',
++        currentConversation: conversation,
++        conversations: [conversation],
++      })
++
++      await useChatStore.getState().refreshDeepResearchSessionStatuses()
++
++      expect(mockDeepResearchApi.getJobStatus).toHaveBeenCalledWith('job-old')
++      const [after] = useChatStore.getState().conversations
++      expect(after.messages.map((m) => m.id)).toEqual(['msg-old', 'banner-old', 'msg-new'])
++      const old = after.messages[0]
++      expect(old.deepResearchJobStatus).toBe('success')
++      expect(old.showViewReport).toBe(true)
++      expect(old.deepResearchReportExpired).toBe(false)
++      expect(after.messages[1].deepResearchBannerData?.bannerType).toBe('success')
++      expect(useChatStore.getState().currentConversation?.messages[0].showViewReport).toBe(true)
++    })
++
+     test('refreshDeepResearchSessionStatuses keeps old chat-only sessions without backend checks', async () => {
+       const oldChatConversation: Conversation = {
+         id: 'conv-chat',
+diff --git a/frontends/ui/src/features/chat/store.ts b/frontends/ui/src/features/chat/store.ts
+index 7dbb999..4202811 100644
+--- a/frontends/ui/src/features/chat/store.ts
++++ b/frontends/ui/src/features/chat/store.ts
+@@ -245,6 +245,46 @@ const patchLatestDeepResearchJobMessage = (
+   return { ...conversation, messages }
+ }
+ 
++/**
++ * A report marked expired whose job the backend holds again (it keeps jobs across restarts and
++ * rebuilds older ones from the saved chat): the report and its success banner come back in place.
++ */
++const reviveExpiredReport = (conversation: Conversation, jobId: string): Conversation => ({
++  ...conversation,
++  messages: conversation.messages.map((message) => {
++    if (message.messageType === 'agent_response' && message.deepResearchJobId === jobId) {
++      return {
++        ...message,
++        deepResearchJobStatus: 'success',
++        isDeepResearchActive: false,
++        showViewReport: true,
++        deepResearchReportExpired: false,
++      }
++    }
++    if (
++      message.messageType === 'deep_research_banner' &&
++      message.deepResearchBannerData?.jobId === jobId &&
++      message.deepResearchBannerData.bannerType === 'expired'
++    ) {
++      return {
++        ...message,
++        deepResearchBannerData: { ...message.deepResearchBannerData, bannerType: 'success' },
++      }
++    }
++    return message
++  }),
++})
++
++const expiredReportJobIds = (conversation: Conversation): string[] =>
++  conversation.messages
++    .filter(
++      (message) =>
++        message.messageType === 'agent_response' &&
++        message.deepResearchReportExpired &&
++        message.deepResearchJobId
++    )
++    .map((message) => message.deepResearchJobId as string)
++
+ const createDeepResearchBannerMessage = (
+   bannerType: DeepResearchBannerType,
+   jobId: string,
+@@ -2571,6 +2611,10 @@ export const useChatStore = create<ChatStore>()(
+               (candidate): candidate is { conversation: Conversation; message: ChatMessage } =>
+                 Boolean(candidate.message?.deepResearchJobId)
+             )
++          // Earlier reports marked expired too: the backend may hold their jobs again
++          const expiredJobIds = conversations
++            .filter((conversation) => conversation.userId === currentUserId)
++            .flatMap(expiredReportJobIds)
+ 
+           if (candidates.length === 0) return
+ 
+@@ -2589,8 +2633,11 @@ export const useChatStore = create<ChatStore>()(
+ 
+           const checkedJobs = new Map<string, JobRefreshResult>()
+ 
+-          for (const { message } of candidates) {
+-            const jobId = message.deepResearchJobId
++          const jobIds = [
++            ...candidates.map(({ message }) => message.deepResearchJobId),
++            ...expiredJobIds,
++          ]
++          for (const jobId of jobIds) {
+             if (!jobId) continue
+             let result = checkedJobs.get(jobId)
+ 
+@@ -2618,8 +2665,18 @@ export const useChatStore = create<ChatStore>()(
+           const latestState = get()
+           const inactiveJobIds = new Set<string>()
+ 
+-          const updatedConversations = latestState.conversations.map((conversation) => {
+-            if (conversation.userId !== currentUserId) return conversation
++          const updatedConversations = latestState.conversations.map((latestConversation) => {
++            if (latestConversation.userId !== currentUserId) return latestConversation
++
++            const conversation = expiredReportJobIds(latestConversation).reduce(
++              (revived, jobId) => {
++                const result = checkedJobs.get(jobId)
++                return result?.kind === 'reachable' && result.status === 'success'
++                  ? reviveExpiredReport(revived, jobId)
++                  : revived
++              },
++              latestConversation
++            )
+ 
+             const message = getLatestDeepResearchMessage(conversation)
+             const jobId = message?.deepResearchJobId

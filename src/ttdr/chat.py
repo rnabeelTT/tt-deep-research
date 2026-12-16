@@ -2,9 +2,15 @@
 
 Each message is routed by one short model call: `chat` (greetings, questions about the assistant)
 gets a brief reply, `report` (explain, shorten, reformat or revise the last answer) is answered
-from that answer and its citations, and `research` runs the harness on the message rewritten to
-stand on its own. A `report` answer that lacks what was asked escalates to research. Turns live
-in Redis as long as the evidence they cite.
+from that answer and its citations, and `research` runs the harness. Both answer the message
+rewritten to stand on its own, so "the latter" is already spelled out; research also gets the
+conversation so far as context. A `report` answer that lacks what was asked, or cites evidence
+the last answer doesn't, escalates to research. The route and the rewritten question are a run
+event, so the UI shows what a follow-up was taken to mean.
+
+Turns live in Redis as long as the evidence they cite. Where the UI's own copy of the chat
+(ttdr.history) holds more, as when the chat was carried over from another deployment or a turn
+was never stored, that copy is the context: any chat the UI shows can be continued.
 """
 
 import json
@@ -12,11 +18,17 @@ import re
 from dataclasses import asdict, dataclass
 
 from ttdr.engine.evidence import TTL_S
+from ttdr.harness import EVIDENCE_ID
+from ttdr.history import exchanges
 
 MAX_TURNS = 5
 """Turns kept per conversation (AI-Q keeps the last 5 by default)."""
 HISTORY_CHARS = 1500
 """Each earlier answer as the router sees it."""
+LAST_ANSWER_CHARS = 4000
+"""The last answer as the router sees it: a report's summary, where "the latter" usually points."""
+CONTEXT_CHARS = 600
+"""Each earlier answer in the context a follow-up's research gets."""
 NEEDS_RESEARCH = "NEEDS_RESEARCH"
 ROUTES = ("chat", "report", "research")
 
@@ -31,6 +43,10 @@ Reply with exactly two lines:
 ROUTE: chat, report or research
 QUESTION: the next message rewritten to stand on its own (spell out what "it", "that" or "the
 second point" refer to)
+
+Resolve references from the latest turns first: "the latter" or "the second one" is the later of
+the two things the last question or the last answer's opening compares, not a name mentioned in
+passing further down. Keep the names, models and years the conversation settled on.
 
 chat: greetings, thanks, or questions about you or this conversation.
 report: a question about, or a change to, the last answer (explain, expand from what it says,
@@ -58,14 +74,18 @@ class Turn:
 
 
 class Conversations:
-    """Each conversation's last MAX_TURNS turns, in Redis for as long as their evidence lives."""
+    """Each conversation's last MAX_TURNS turns, in Redis for as long as their evidence lives,
+    or as the UI saved them (HISTORY, a ttdr.history.ChatHistory) where that copy holds more."""
 
-    def __init__(self, redis, keep: int = MAX_TURNS):
-        self.redis, self.keep = redis, keep
+    def __init__(self, redis, keep: int = MAX_TURNS, history=None):
+        self.redis, self.keep, self.history = redis, keep, history
 
     async def turns(self, conversation: str) -> list[Turn]:
         rows = await self.redis.lrange(f"chat:{conversation}", 0, -1)
-        return [Turn(**json.loads(r)) for r in rows]
+        stored = [Turn(**json.loads(r)) for r in rows]
+        saved = await self.history.conversation(conversation) if self.history else None
+        shown = [Turn(e.question, e.answer) for e in exchanges(saved or {})][-self.keep :]
+        return shown if len(shown) > len(stored) else stored
 
     async def add(self, conversation: str, turn: Turn) -> None:
         key = f"chat:{conversation}"
@@ -84,9 +104,27 @@ def parse_route(reply: str, message: str) -> tuple[str, str]:
 
 def _history(turns: list[Turn]) -> str:
     return (
-        "\n\n".join(f"User: {t.question}\nAssistant: {t.answer[:HISTORY_CHARS]}" for t in turns)
+        "\n\n".join(
+            f"User: {t.question}\nAssistant: "
+            + t.answer[: LAST_ANSWER_CHARS if i == len(turns) - 1 else HISTORY_CHARS]
+            for i, t in enumerate(turns)
+        )
         or "(none)"
     )
+
+
+def _cites_only(reply: str, answer: str) -> bool:
+    """Whether every evidence ID REPLY cites is one ANSWER cites (a web page's ID alone counts as
+    citing any of its passages)."""
+    known = set(EVIDENCE_ID.findall(answer))
+    known |= {e.split(".")[0] for e in known if e.startswith("W")}
+    return set(EVIDENCE_ID.findall(reply)) <= known
+
+
+def context(turns: list[Turn]) -> str:
+    """The conversation so far, as a follow-up's research sees it: each question and the start
+    of its answer."""
+    return "\n\n".join(f"User: {t.question}\nAssistant: {t.answer[:CONTEXT_CHARS]}" for t in turns)
 
 
 def _messages(turns: list[Turn]) -> list[dict]:
@@ -115,9 +153,11 @@ class Chat:
         from redis.asyncio import Redis
 
         from ttdr.harness import chat_model
+        from ttdr.history import ChatHistory
 
         redis = Redis.from_url(recipe.services.redis, decode_responses=True)
-        return cls(chat_model(recipe, False, 16384), Conversations(redis))
+        conversations = Conversations(redis, history=ChatHistory(redis))
+        return cls(chat_model(recipe, False, 16384), conversations)
 
     def session(self, conversation: str | None, harness) -> "Session":
         return Session(self, conversation, harness)
@@ -144,23 +184,42 @@ class Session:
     harness: object
 
     async def run(self, message: str, events=None, log=lambda _: None) -> str:
-        emit = events or (lambda *_: None)
+        """The answer to MESSAGE. The turn is stored once a report exists, even if the run
+        fails after writing it."""
+        reports: list[str] = []
+
+        def emit(kind: str, data: dict) -> None:
+            if kind == "report":
+                reports.append(data["report"])
+            if events:
+                events(kind, data)
+
+        try:
+            answer = await self._answer(message, emit, log)
+            reports.append(answer)
+        finally:
+            if self.conversation and reports:
+                await self.chat.conversations.add(self.conversation, Turn(message, reports[-1]))
+        return answer
+
+    async def _answer(self, message: str, emit, log) -> str:
         store = self.chat.conversations
         turns = await store.turns(self.conversation) if self.conversation else []
         route, question = await self.chat.route(turns, message)
-        log(f"route: {route}")
-        answer = None
+        log(f"route: {route}: {question}")
+        if turns:
+            emit("route", {"route": route, "message": message, "question": question})
         if route == "chat":
             answer = await self.chat.ask(ABOUT, turns, message)
             emit("report", {"report": answer})
-        elif route == "report":
+            return answer
+        if route == "report":
             prompt = FOLLOW_UP.format(needs=NEEDS_RESEARCH, answer=turns[-1].answer)
-            reply = await self.chat.ask(prompt, turns[:-1], message)
-            if NEEDS_RESEARCH not in reply:
+            reply = await self.chat.ask(prompt, turns[:-1], question)
+            if NEEDS_RESEARCH not in reply and _cites_only(reply, turns[-1].answer):
                 answer = await self.harness.finish(reply)
                 emit("report", {"report": answer})
-        if answer is None:
-            answer = (await self.harness.run(question, log=log, events=events)).report
-        if self.conversation:
-            await store.add(self.conversation, Turn(message, answer))
-        return answer
+                return answer
+            emit("route", {"route": "research", "message": message, "question": question})
+        extra = {"context": context(turns)} if turns else {}
+        return (await self.harness.run(question, log=log, events=emit, **extra)).report

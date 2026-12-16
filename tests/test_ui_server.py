@@ -5,6 +5,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from ttdr import ui_server
+from ttdr.history import ChatHistory
 
 PASSAGES = (
     "[W1a2b3c4d.1] Capex news\nURL: https://x.org/a\nCapex was $1.5B.\n\n"
@@ -251,3 +252,94 @@ def test_model_replies_fill_the_thinking_trace_and_researchers_fill_the_tasks():
     t("llm", {"agent": None, "text": "Done.", "thinking": "", "usage": {}})
     assert [e for e, _ in job.events[-3:]] == ["llm.start", "llm.chunk", "llm.end"]
     assert job.events[-2][1]["chunk"] == "Done." and job.events[-3][1]["name"] == "planner"
+
+
+def _app(make, redis, history=None):
+    return TestClient(ui_server.build(make, history=history, jobs=ui_server.Jobs(redis, history)))
+
+
+def _harness(*_):
+    return FakeHarness("all")
+
+
+def test_a_finished_report_outlives_a_restart(redis):
+    with _app(_harness, redis) as client:
+        job = submit(client)
+        before = sse(client, f"/v1/jobs/async/job/{job}/stream")
+    assert redis.ttl[f"job:{job}"] == ui_server.TTL_S
+    with _app(_harness, redis) as client:  # a new process: nothing in memory
+        assert client.get(f"/v1/jobs/async/job/{job}").json()["status"] == "success"
+        report = client.get(f"/v1/jobs/async/job/{job}/report").json()
+        assert report == {"job_id": job, "has_report": True, "report": REPORT}
+        after = sse(client, f"/v1/jobs/async/job/{job}/stream")
+    assert [(e["event"], e["data"]) for e in after] == [(e["event"], e["data"]) for e in before]
+
+
+def test_a_job_running_when_the_server_stops_ends_interrupted_not_missing(redis):
+    def make(*_):
+        return FakeHarness("all", asyncio.Event())  # never reaches its report
+
+    with _app(make, redis) as client:
+        job = submit(client)
+    with _app(make, redis) as client:
+        status = client.get(f"/v1/jobs/async/job/{job}").json()
+        assert (status["status"], status["error"]) == ("interrupted", ui_server.STOPPED)
+
+
+def test_a_job_whose_process_died_without_saving_its_end_is_interrupted(redis):
+    jobs = ui_server.Jobs(redis)
+    asyncio.run(jobs.save(ui_server.Job("j1", "What was capex?", "all")))
+    job = asyncio.run(ui_server.Jobs(redis).get("j1"))
+    assert (job.status, job.error) == ("interrupted", ui_server.GONE)
+
+
+def _saved_chat(job_id, answer):
+    return {
+        "id": "c1",
+        "messages": [
+            {"role": "user", "content": "Compare the A380", "messageType": "user"},
+            {
+                "role": "assistant",
+                "content": answer,
+                "messageType": "agent_response",
+                "deepResearchJobId": job_id,
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "answer, status, report",
+    [("# A380\nreport", "success", "# A380\nreport"), ("", "interrupted", None)],
+)
+def test_a_job_from_before_jobs_were_kept_is_rebuilt_from_the_saved_chat(
+    redis, answer, status, report
+):
+    history = ChatHistory(redis)
+    asyncio.run(history.save("browser-123456", _saved_chat("old", answer)))
+    with _app(_harness, redis, history) as client:
+        assert client.get("/v1/jobs/async/job/old").json()["status"] == status
+        body = client.get("/v1/jobs/async/job/old/report").json()
+        assert body["report"] == report
+        events = sse(client, "/v1/jobs/async/job/old/stream")
+        outputs = [e for e in events if e["event"] == "artifact.update"]
+        assert [o["data"]["data"]["content"] for o in outputs] == ([answer] if answer else [])
+        assert client.get("/v1/jobs/async/job/never").status_code == 404
+    assert "job:old" in redis.strings
+
+
+class FollowUp(FakeHarness):
+    async def run(self, question, events):
+        events("route", {"route": "research", "message": "the latter?", "question": "The 747-8?"})
+        await super().run(question, events)
+
+
+def test_a_follow_up_shows_what_it_was_taken_to_mean(redis):
+    with _app(lambda *_: FollowUp("all"), redis) as client:
+        job = submit(client, "the latter?")
+        events = sse(client, f"/v1/jobs/async/job/{job}/stream")
+    starts = [e["data"] for e in events if e["event"] == "workflow.start"]
+    ends = {e["data"]["name"]: e["data"] for e in events if e["event"] == "workflow.end"}
+    assert starts[0]["name"] == "follow-up" and starts[0]["data"] == {"input": "the latter?"}
+    assert ends["follow-up"]["data"] == {"output": "new research: The 747-8?"}
+    assert starts[1]["name"] == "planner" and starts[1]["data"] == {"input": "The 747-8?"}

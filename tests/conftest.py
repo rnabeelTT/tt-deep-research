@@ -1,5 +1,6 @@
-"""Overlays the tests write themselves, so they don't depend on which recipes ship."""
+"""Overlays the tests write themselves, so they don't depend on which recipes ship; a fake Redis."""
 
+import fnmatch
 from pathlib import Path
 
 import pytest
@@ -63,3 +64,52 @@ def no_recorded_ports(tmp_path, monkeypatch):
     from ttdr import ports
 
     monkeypatch.setattr(ports, "FILE", tmp_path / "ports.json")
+
+
+class FakeRedis:
+    """The Redis calls the chat history, conversations and job store make, in memory."""
+
+    def __init__(self):
+        self.strings, self.hashes, self.lists, self.ttl = {}, {}, {}, {}
+
+    async def get(self, key):
+        return self.strings.get(key)
+
+    async def set(self, key, value, ex=None):
+        self.strings[key] = value
+        if ex:
+            self.ttl[key] = ex
+
+    async def hset(self, key, field, value):
+        self.hashes.setdefault(key, {})[field] = value
+
+    async def hget(self, key, field):
+        return self.hashes.get(key, {}).get(field)
+
+    async def hvals(self, key):
+        return list(self.hashes.get(key, {}).values())
+
+    async def hdel(self, key, field):
+        self.hashes.get(key, {}).pop(field, None)
+
+    async def scan_iter(self, match="*"):
+        for key in [*self.strings, *self.hashes, *self.lists]:
+            if fnmatch.fnmatchcase(key, match):
+                yield key
+
+    async def lrange(self, key, start, end):
+        return list(self.lists.get(key, []))
+
+    async def rpush(self, key, value):
+        self.lists.setdefault(key, []).append(value)
+
+    async def ltrim(self, key, start, end):
+        self.lists[key] = self.lists[key][start:]
+
+    async def expire(self, key, seconds):
+        self.ttl[key] = seconds
+
+
+@pytest.fixture
+def redis():
+    return FakeRedis()

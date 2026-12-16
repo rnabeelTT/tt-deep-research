@@ -2,18 +2,22 @@
 
 Every chat message becomes a deep-research job. The harness runs in a background task and its
 run events (ttdr.harness.Progress) become the job's SSE events, kept in memory so a reconnecting
-stream replays from its last event ID. Jobs live as long as the process.
+stream replays from its last event ID. Each job is also kept in Redis, as long as the evidence
+its report cites, so a report outlives a restart; a job from before that is rebuilt from the
+chat the UI saved (ttdr.history). A job a restart cut short ends as interrupted, not missing.
 
 With a document library, each collection with documents is a data source the user can switch
 on or off, and the UI's file uploads land in the shared library (every chat's collection).
 """
 
 import asyncio
+import base64
 import contextlib
 import json
 import re
 import time
 import uuid
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -25,6 +29,7 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from ttdr.corpus.library import LIBRARY, Library, described
+from ttdr.engine.evidence import TTL_S
 from ttdr.harness import EVIDENCE_ID
 from ttdr.history import OWNER, ChatHistory
 
@@ -94,6 +99,79 @@ class Job:
         self.status, self.error = status, error
         self.add("job.status", {"data": {"status": status, **({"error": error} if error else {})}})
 
+    def output(self, report: str) -> None:
+        self.report = report
+        body = {"id": uuid.uuid4().hex, "timestamp": _now()}
+        data = {"type": "output", "content": report, "output_category": "final_report"}
+        self.add("artifact.update", {**body, "data": data})
+
+
+KEPT = ("id", "question", "sources", "corpora", "conversation", "status", "error", "report")
+STOPPED = "the server stopped before the research finished"
+GONE = "the server restarted before the research finished"
+
+
+class Jobs:
+    """Jobs by ID: in memory while this process holds them, in REDIS (compressed, for TTL_S) so a
+    finished one outlives the process. A job neither holds is rebuilt from the UI's saved chat
+    (HISTORY): its report if the chat has it, else an interrupted job."""
+
+    def __init__(self, redis=None, history: ChatHistory | None = None):
+        self.redis, self.history = redis, history
+        self.held: dict[str, Job] = {}
+
+    def add(self, job: Job) -> None:
+        self.held[job.id] = job
+
+    def running(self) -> list[Job]:
+        return [j for j in self.held.values() if not j.done]
+
+    async def save(self, job: Job) -> None:
+        if not self.redis:
+            return
+        body = {
+            **{k: getattr(job, k) for k in KEPT},
+            "created": job.created,
+            "events": job.events,
+            "urls": job.urls,
+        }
+        packed = base64.b64encode(zlib.compress(json.dumps(body).encode())).decode()
+        await self.redis.set(f"job:{job.id}", packed, ex=TTL_S)
+
+    async def get(self, job_id: str, owner: str | None = None) -> Job | None:
+        if job := self.held.get(job_id):
+            return job
+        job = await self._stored(job_id) or await self._rebuilt(job_id, owner)
+        if job:
+            self.held[job.id] = job
+        return job
+
+    async def _stored(self, job_id: str) -> Job | None:
+        if not self.redis or not (packed := await self.redis.get(f"job:{job_id}")):
+            return None
+        body = json.loads(zlib.decompress(base64.b64decode(packed)))
+        job = Job(**{k: body[k] for k in KEPT}, created=body["created"], urls=body["urls"])
+        job.corpora = tuple(job.corpora)
+        job.events = [tuple(e) for e in body["events"]]
+        if not job.done:  # a process that stopped without saving its end
+            job.finish("interrupted", GONE)
+            await self.save(job)
+        return job
+
+    async def _rebuilt(self, job_id: str, owner: str | None) -> Job | None:
+        if not self.history or not (found := await self.history.job(job_id, owner)):
+            return None
+        question, answer = found
+        job = Job(job_id, question, "all")
+        job.add("job.status", {"data": {"status": "running"}})
+        if answer:
+            job.output(answer)
+            job.finish("success")
+        else:
+            job.finish("interrupted", GONE)
+        await self.save(job)
+        return job
+
 
 class Translate:
     """Harness run events -> the UI's SSE events for one job."""
@@ -105,6 +183,8 @@ class Translate:
         self.planned = False
         """The planner wrote its own todo list; until then the researchers are the tasks."""
         self.tasks: dict[str, dict] = {}
+        self.question = job.question
+        """What the run researches: a follow-up's rewritten question, once routed."""
 
     def __call__(self, kind: str, data: dict) -> None:
         getattr(self, kind.replace(".", "_"), lambda _: None)(data)
@@ -120,11 +200,23 @@ class Translate:
             {**body, **({"metadata": {"workflow": workflow}} if workflow else {})},
         )
 
+    def route(self, d: dict) -> None:
+        """A follow-up: what it was taken to mean, as its own step."""
+        self.question = d["question"]
+        means = {
+            "chat": "a reply, no research",
+            "report": "answered from the last report",
+            "research": f"new research: {d['question']}",
+        }[d["route"]]
+        meta = {"agent_id": "follow-up"}
+        self._event("workflow.start", "follow-up", "follow-up", {"input": d["message"]}, meta)
+        self._event("workflow.end", "follow-up", "follow-up", {"output": means}, meta)
+
     def plan(self, d: dict) -> None:
         kind = "report" if d["report"] else "short answer"
         budget = f"up to {d['subquestions']} sub-questions, {d['tool_calls']} tool calls each"
         meta = {"agent_id": "planner"}
-        self._event("workflow.start", "planner", "planner", {"input": self.job.question}, meta)
+        self._event("workflow.start", "planner", "planner", {"input": self.question}, meta)
         self._event("workflow.end", "planner", "planner", {"output": f"{kind}: {budget}"}, meta)
 
     def todos(self, d: dict) -> None:
@@ -193,10 +285,7 @@ class Translate:
         for eid in dict.fromkeys(EVIDENCE_ID.findall(d["report"])):
             if url := self.job.urls.get(eid):
                 self._artifact({"type": "citation_use", "url": url, "content": ""})
-        self.job.report = d["report"]
-        self._artifact(
-            {"type": "output", "content": d["report"], "output_category": "final_report"}
-        )
+        self.job.output(d["report"])
 
 
 def _frame(event: str, data: dict, id: int | None = None) -> str:
@@ -232,35 +321,41 @@ def build(
     library: Library | None = None,
     about: dict[str, str] | None = None,
     history: ChatHistory | None = None,
+    jobs: Jobs | None = None,
 ) -> Starlette:
     """MAKE_HARNESS(sources, corpora, conversation) gives a harness whose search is limited to
     SOURCES ("web", "corpus" or "all") and CORPORA (empty: all), answering in the UI's
     CONVERSATION; its run(question, events=...) is awaited per job. LIBRARY holds the user's
     collections and takes the UI's file uploads; ABOUT describes other corpora (the recipe's).
-    HISTORY keeps each browser's chats (ttdr.history)."""
-    jobs: dict[str, Job] = {}
+    HISTORY keeps each browser's chats (ttdr.history); JOBS keeps the jobs (in memory alone if
+    not given)."""
+    jobs = jobs or Jobs(history=history)
+    stopping = False
 
     async def research(job: Job) -> None:
         job.add("job.status", {"data": {"status": "running"}})
+        await jobs.save(job)
         try:
             harness = make_harness(job.sources, job.corpora, job.conversation)
             await harness.run(job.question, events=Translate(job))
         except asyncio.CancelledError:
-            job.finish("interrupted", "cancelled by user")
+            job.finish("interrupted", STOPPED if stopping else "cancelled by user")
             raise
         except Exception as e:  # noqa: BLE001 - the UI shows it on the job
             job.finish("failure", f"{type(e).__name__}: {e}")
         else:
             job.finish("success")
+        finally:
+            await jobs.save(job)
 
     def submit(question: str, selected: list[str], conversation: str | None) -> Job:
         job = Job(uuid.uuid4().hex, question, *scope(selected), conversation=conversation)
-        jobs[job.id] = job
+        jobs.add(job)
         job.task = asyncio.create_task(research(job))
         return job
 
-    def find(request: Request) -> Job | None:
-        return jobs.get(request.path_params["job_id"])
+    async def find(request: Request) -> Job | None:
+        return await jobs.get(request.path_params["job_id"], request.headers.get(OWNER))
 
     def missing(request: Request) -> JSONResponse:
         detail = f"Job not found: {request.path_params['job_id']}"
@@ -308,7 +403,7 @@ def build(
             pass
 
     async def stream(request: Request):
-        if not (job := find(request)):
+        if not (job := await find(request)):
             return missing(request)
         after = int(request.path_params.get("last_event_id", 0))
         headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
@@ -317,20 +412,20 @@ def build(
         )
 
     async def status(request: Request):
-        if not (job := find(request)):
+        if not (job := await find(request)):
             return missing(request)
         body = {"job_id": job.id, "status": job.status, "error": job.error}
         return JSONResponse({**body, "created_at": job.created})
 
     async def report(request: Request):
-        if not (job := find(request)):
+        if not (job := await find(request)):
             return missing(request)
         return JSONResponse(
             {"job_id": job.id, "has_report": bool(job.report), "report": job.report}
         )
 
     async def state(request: Request):
-        if not (job := find(request)):
+        if not (job := await find(request)):
             return missing(request)
         tools = [
             {"name": d["name"], "output": d["data"]["output"], "timestamp": d["timestamp"]}
@@ -348,7 +443,7 @@ def build(
         )
 
     async def cancel(request: Request):
-        if not (job := find(request)):
+        if not (job := await find(request)):
             return missing(request)
         if job.done:
             return JSONResponse({"detail": f"Job not running: {job.id}"}, status_code=400)
@@ -468,10 +563,17 @@ def build(
 
     @contextlib.asynccontextmanager
     async def resume(_):
-        """Scanned pages still waiting on OCR when the server last stopped."""
+        """Scanned pages still waiting on OCR when the server last stopped; on the way out,
+        running jobs end as interrupted, and saved so."""
+        nonlocal stopping
         if library:
             library.follow()
         yield
+        stopping = True
+        running = jobs.running()
+        for job in running:
+            job.task.cancel()
+        await asyncio.gather(*(j.task for j in running), return_exceptions=True)
 
     job_path = "/v1/jobs/async/job/{job_id}"
     return Starlette(
@@ -528,10 +630,11 @@ def serve(recipe, host: str, port: int) -> None:
     library = Library(corpus, ocr=ocr if recipe.features.ocr else None)
     chat = Chat.from_recipe(recipe)
     history = ChatHistory(redis)
+    jobs = Jobs(redis, history)
 
     def make(sources, corpora, conversation):
         harness = DeepAgentsHarness(recipe, sources=sources, corpora=corpora)
         return chat.session(conversation, harness)
 
-    app = build(make, library, recipe.corpora, history)
+    app = build(make, library, recipe.corpora, history, jobs)
     uvicorn.run(app, host=host, port=port)

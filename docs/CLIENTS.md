@@ -31,15 +31,15 @@ uv run ttdr ui-server --recipe recipe.toml                     # or the API from
 
 | UI | Deep Agents |
 |---|---|
-| Chat message | A job (the reply is the UI's `job_escalation` signal). The first message is researched; each follow-up is routed like AI-Q's chat researcher (`src/ttdr/chat.py`): `chat` gets a brief reply, `report` is answered or revised from the last answer and its citations (escalating to research when that answer lacks it), `research` runs on the message rewritten to stand on its own. The harness decides report vs short answer itself |
-| Conversation | The UI's `conversation_id`: its last 5 turns in Redis (`chat:<id>`), kept 7 days like the evidence they cite. `ttdr research --conversation <id> "…"` continues one from the terminal |
+| Chat message | A job (the reply is the UI's `job_escalation` signal). The first message is researched; each follow-up is routed like AI-Q's chat researcher (`src/ttdr/chat.py`): `chat` gets a brief reply, `report` is answered or revised from the last answer and its citations (escalating to research when that answer lacks it), `research` runs on the message rewritten to stand on its own, with the conversation so far as context. A "follow-up" card shows what the message was taken to mean. The harness decides report vs short answer itself |
+| Conversation | The UI's `conversation_id`: its last 5 turns in Redis (`chat:<id>`), kept 7 days like the evidence they cite. Where the UI's saved copy of the chat holds more (a chat carried over from another deployment, a turn never stored), that copy is the context, so every chat the UI lists can be continued. `ttdr research --conversation <id> "…"` continues one from the terminal |
 | Chat history | On the server, per browser (`src/ttdr/history.py`, AI-Q patch 0013): the UI's proxy keeps an anonymous ID in a cookie (`ttdr_owner`) and sends it as `X-TTDR-Owner`; each conversation is one Redis document under it (`history:<id>`). No size limit, and it follows the browser to another port. Chats kept in `localStorage` before move to the server on first load. Without logins anyone holding a browser's cookie can read its chats; with them, the signed-in user should become the owner |
 | Data sources | "Web search" and "Our documents", both on by default; with only one on, `search` is pinned to it (`DeepAgentsHarness.sources`) |
 | Agent cards | One per researcher (each `task` call), with its sub-question and notes; a "planner" card shows the request kind and plan budget |
 | Tool calls | Under their researcher, with the full input and output |
 | Tasks, sources, report | `write_todos`, every passage the tools returned (cited ones marked), the final report |
 
-Jobs live in the server's memory: a reconnecting stream replays from its last event ID, but a restart forgets them. Cancel stops the run. With several researchers searching at once, the stock UI can attach a tool result to another call of the same tool name, because it matches results by name.
+Jobs are kept in Redis (`job:<id>`, compressed, 7 days) as well as in memory: a reconnecting stream replays from its last event ID, and a report and its research panel outlive a restart. A job the server never kept is rebuilt from the chat the UI saved (its report, without the panel's steps); one a restart cut short ends as interrupted. The UI rechecks reports it marked expired and brings them back when the server has them (AI-Q patch 0015). Cancel stops the run. With several researchers searching at once, the stock UI can attach a tool result to another call of the same tool name, because it matches results by name.
 
 ## Hermes
 
