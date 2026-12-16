@@ -108,7 +108,7 @@ def test_serve_log_stages_apply_to_the_whole_bundle():
     boot = Boot(NAMES)
     _feed(boot, SERVE_LOG, upto="34%")
     assert set(_stages(boot).values()) == {"downloading"}
-    assert boot.detail["reranker"] == "Qwen/Qwen3.8-27B 34%"
+    assert boot.detail["reranker"] == "Qwen/Qwen3.8-27B · 34%"
     _feed(boot, SERVE_LOG)
     assert set(_stages(boot).values()) == {"booting"}
 
@@ -219,3 +219,22 @@ def test_a_boot_records_what_each_stage_took_and_zero_for_the_ones_it_skipped():
     assert took["pulling the image"] == 0.0 and took["booting"] == 18.0
     assert took["loading weights"] == 135.0 and took["compiling"] == 105.0
     assert set(took) == set(BOOT[:-1])
+
+
+def test_a_measured_download_is_the_bar_and_the_detail_of_every_model_downloading():
+    boot = Boot(NAMES)
+    _feed(boot, SERVE_LOG, upto="weights Qwen")  # tt serve's file output: no percent
+    boot.downloaded(23_300_000_000, 93_300_000_000)
+    assert boot.detail["ornith"] == "Qwen/Qwen3.8-27B · 23.3/93.3 GB · 25%"
+    assert boot.fraction("ornith") == pytest.approx(0.25)
+    boot.reach("booting")
+    boot.downloaded(93_300_000_000, 93_300_000_000)  # done downloading: no row is changed
+    assert boot.detail["ornith"] == ""
+
+
+def test_a_bundles_image_load_is_the_image_stage():
+    boot = Boot(NAMES)
+    boot.feed("docker load tt-model/cohost-qwen38-27b-dflash-qwen3vl:31f2fb4858cc…")
+    assert boot.at("ornith") == "pulling the image"
+    boot.feed("✓ docker load tt-model/cohost-qwen38-27b-dflash-qwen3vl:31f2fb4858cc  21.6s")
+    assert boot.at("ornith") == "starting the container"

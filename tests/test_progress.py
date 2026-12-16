@@ -60,3 +60,10 @@ def test_the_ui_address_stands_out_and_reads_the_same_as_plain_text(monkeypatch)
     assert not any("dim" in str(span.style) for span in ui.spans)
     assert any("bold color(99) link http://localhost:3000" == str(span.style) for span in ui.spans)
     assert cli.style == "dim"  # the other pointers stay quiet
+
+
+def test_a_finished_step_settles_as_a_line_of_its_own(monkeypatch):
+    printed = []
+    monkeypatch.setattr(progress.console, "print", lambda thing: printed.append(thing))
+    progress.settled("weights for ns/bundle", "93.3 GB", 605)
+    assert printed[0].plain == "✓ weights for ns/bundle  93.3 GB  10m 5s"

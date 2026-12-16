@@ -411,9 +411,53 @@ def test_up_serves_then_starts_the_app_and_waits_for_each_endpoint(monkeypatch, 
     assert "✓ engine" in capsys.readouterr().err
 
 
-def test_a_boot_keeps_each_models_stage_times_for_its_next_bar(monkeypatch, tmp_path):
+@pytest.mark.parametrize("cached", [False, True])
+def test_a_boot_keeps_each_models_stage_times_for_its_next_boot_of_the_same_kind(monkeypatch, tmp_path, cached):
+    """A bundle with no device caches yet boots cold (compiles everything); one with them, warm.
+    Each kind keeps its own times, so a cold boot doesn't slow the bar of the warm ones after."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    if cached:
+        caches = tmp_path / "cache/tt-model" / RECIPE.llm.bundle.split("/")[-1]
+        caches.mkdir(parents=True)
+        (caches / "tensors").mkdir()
     stack, _ = _cohost_fakes(monkeypatch, tmp_path, BOOT)
     stack.serve_models(RECIPE, lambda m: None)
     took = json.loads((tmp_path / "data/boot-times.json").read_text())[RECIPE.llm.bundle]
-    assert set(took) == {"ornith", "qwen3vl_embed", "reranker"}
-    assert all(set(stages) == set(boot.BOOT[:-1]) for stages in took.values())
+    assert set(took) == {"warm" if cached else "cold"}
+    models = took["warm" if cached else "cold"]
+    assert set(models) == {"ornith", "qwen3vl_embed", "reranker"}
+    assert all(set(stages) == set(boot.BOOT[:-1]) for stages in models.values())
+
+
+def test_a_bundles_download_is_measured_on_disk_against_its_repos_sizes(monkeypatch, tmp_path):
+    from ttdr import stack
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    pulled = tmp_path / "cache/tt-model/pulled/ns__bundle"
+    pulled.mkdir(parents=True)
+    (pulled / "tt_kernel_manifest.json").write_text(json.dumps({
+        "weights": {"repo_id": "org/big", "revision": "abc"},
+        "auxiliary_weights": [{"repo_id": "org/small", "revision": "def"}],
+    }))
+    blobs = tmp_path / "hf/hub/models--org--big/blobs"
+    blobs.mkdir(parents=True)
+    (blobs / "done").write_bytes(b"x" * 300)
+    (blobs / "part.incomplete").write_bytes(b"x" * 100)
+    sizes = {("org/big", "abc"): [600, 200], ("org/small", "def"): [200]}
+
+    class Api:
+        def model_info(self, repo, revision, files_metadata):
+            return type("Info", (), {"siblings": [type("F", (), {"size": n})() for n in sizes[repo, revision]]})()
+
+    monkeypatch.setattr("huggingface_hub.HfApi", Api)
+    assert stack.Weights("ns/bundle").progress() == (400, 1000)
+
+
+def test_a_download_it_cannot_size_leaves_the_bar_to_time(monkeypatch, tmp_path):
+    from ttdr import stack
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "nothing-pulled"))
+    weights = stack.Weights("ns/bundle")
+    assert weights.progress() == (0, 0)
+    assert weights.unknown  # and it doesn't ask again

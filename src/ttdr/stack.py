@@ -6,6 +6,7 @@ follows the recipe: models its roles use, app services its features enable.
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -234,8 +235,9 @@ def serve_models(recipe: Recipe, log, timeout_s: float = 1800, name: str = "") -
     if not pinned:  # tt picks the chips: one model at a time, largest first, for a stable order
         for _, m in todo:
             _run(serve_command(m), log)
+    cold = {n: _cold(m.bundle) for n, m in todo if m.bundle}  # before tt serve makes its caches
     starts = _start_together(todo) if pinned else {}
-    _watch(recipe, shown, up, starts, timeout_s)
+    _watch(recipe, shown, up, starts, timeout_s, cold)
 
 
 LOGS = Path("data/logs")
@@ -260,7 +262,9 @@ def short(m: Model) -> str:
     return m.model.split("/")[-1]
 
 
-def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s: float) -> None:
+def _watch(
+    recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s: float, cold: dict[str, bool] | None = None
+) -> None:
     """A row per model, a cohost bundle's members included, until each answers: the stage its
     bundle's logs show (ttdr.boot: downloading, the container, loading weights, compiling,
     capturing traces, its server), then ✓ with how long it took. A row whose logs say nothing
@@ -286,11 +290,32 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
     def running(n: str) -> list[str]:
         return [r for r in groups[n] if board.state(r) == "running"]
 
-    took = _boot_times()  # each model's stages on its last boot: what its bar expects
-    expected = {r: took.get(shown[n].bundle or "", {}).get(r) for r, n in host.items()}
+    cold = cold or {}
+    kind = {n: "cold" if cold.get(n) else "warm" for n in shown}
+    took = _boot_times()  # each model's stages on its last boot of the same kind: what its bar expects
+    expected = {
+        r: took.get(shown[n].bundle or "", {}).get(kind[n], {}).get(r)
+        or (boot.EXPECTED_COLD if cold.get(n) else boot.EXPECTED)
+        for r, n in host.items()
+    }
+    fetched: set[str] = set()  # bundles whose download has been settled on its own line
+
+    weights = {n: Weights(m.bundle) for n, m in shown.items() if m.bundle}
 
     def show(n: str) -> None:
         b = boots[n]
+        if n in weights and "downloading" in (b.at(r) for r in groups[n]):
+            b.downloaded(*weights[n].progress())
+        elif n in weights and n not in fetched and "downloading" in b.entered[n]:
+            # The download is done: a line of its own, so the boot's bar starts from empty
+            # rather than seeming to fall back.
+            fetched.add(n)
+            size = weights[n].total
+            progress.settled(
+                f"weights for {shown[n].bundle}",
+                f"{size / 1e9:.1f} GB" if size else "",
+                b.clock() - b.entered[n]["downloading"],
+            )
         for r in running(n):
             extra = b.detail[r] or (b.dram if r == n else "")  # the group's DRAM on its host's row
             board.set(r, detail=chips[r], stage=b.at(r), extra=extra, fraction=b.fraction(r, expected[r]))
@@ -298,8 +323,8 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
     def ready(r: str) -> None:
         board.set(r, detail=chips[r], extra="ready", state="done")
         n = host[r]
-        if n in starts and shown[n].bundle:  # a whole boot we watched: the next one expects its times
-            took.setdefault(shown[n].bundle, {})[r] = boots[n].durations(r)
+        if n in starts and shown[n].bundle:  # a whole boot we watched: the next of its kind expects its times
+            took.setdefault(shown[n].bundle, {}).setdefault(kind[n], {})[r] = boots[n].durations(r)
             _save_boot_times(took)
 
     def overdue(r: str) -> bool:
@@ -381,8 +406,66 @@ def _watch(recipe: Recipe, shown: dict[str, Model], up: dict, starts, timeout_s:
         raise SystemExit(1)
 
 
+class Weights:
+    """A bundle's weights download, measured: the repos its manifest lists (tt-model's pulled
+    copy) and their bytes so far in the Hugging Face cache `tt serve` downloads into, partial
+    files included. `progress` is (0, 0) until both are known."""
+
+    def __init__(self, bundle: str):
+        self.bundle = bundle
+        self.repos: list[tuple[str, str]] = []
+        self.total = 0
+        self.unknown = False
+
+    def _manifest(self) -> list[tuple[str, str]]:
+        cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+        path = cache / "tt-model" / "pulled" / self.bundle.replace("/", "__") / "tt_kernel_manifest.json"
+        try:
+            manifest = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return []
+        entries = [manifest.get("weights") or {}, *(manifest.get("auxiliary_weights") or [])]
+        return [(w["repo_id"], w.get("revision") or "main") for w in entries if w.get("repo_id")]
+
+    def progress(self) -> tuple[int, int]:
+        if not self.total and not self.unknown:
+            self.total = self._total()
+            self.unknown = not self.total  # offline, gated, no manifest: the bar falls back to time
+        if not self.total:
+            return 0, 0
+        hub = model_cache() / "hub"
+        done = 0
+        for repo, _ in self.repos:
+            blobs = hub / f"models--{repo.replace('/', '--')}" / "blobs"
+            with contextlib.suppress(OSError):
+                done += sum(f.stat().st_size for f in blobs.iterdir() if f.is_file())
+        return min(done, self.total), self.total
+
+    def _total(self) -> int:
+        from huggingface_hub import HfApi
+        from huggingface_hub.errors import HfHubHTTPError
+
+        self.repos = self._manifest()
+        try:
+            return sum(
+                f.size or 0
+                for repo, rev in self.repos
+                for f in HfApi().model_info(repo, revision=rev, files_metadata=True).siblings or []
+            )
+        except (HfHubHTTPError, httpx.HTTPError, OSError):
+            return 0
+
+
+def _cold(bundle: str) -> bool:
+    """Whether BUNDLE's next boot is cold: tt-model has no device caches for it yet (a first
+    boot, or one after `tt model rm`), so it compiles and captures everything from scratch."""
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "tt-model" / bundle.split("/")[-1]
+    return not cache.is_dir() or not any(cache.iterdir())
+
+
 BOOT_TIMES = Path("data/boot-times.json")
-"""Per bundle and model, the seconds each boot stage took on its last boot."""
+"""Per bundle, boot kind (cold, warm) and model, the seconds each boot stage took on its last
+boot of that kind."""
 
 
 def _boot_times() -> dict[str, dict[str, dict[str, float]]]:

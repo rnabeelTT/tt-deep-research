@@ -7,7 +7,8 @@ when each was reached, by the clock it is given). A line it doesn't know changes
 stage only moves forward, so an unfamiliar log leaves a row where it was rather than wrong.
 
 How far a boot has got is time, not a count of stages: each stage weighs what it took on the
-model's last boot (`durations`, kept by `ttdr up`), or EXPECTED before there is one.
+model's last boot of the same kind (`durations`, kept by `ttdr up`: cold, filling the device
+caches, or warm), or EXPECTED / EXPECTED_COLD before there is one.
 """
 
 import math
@@ -43,11 +44,21 @@ EXPECTED = {
     "capturing traces": 30.0,
     "starting its server": 15.0,
 }
-"""Seconds per stage before a model has booted once (a warm cohost boot, 2026-12-16, rounded)."""
+"""Seconds per stage of a warm boot before a model has booted warm once (a cohost bundle,
+2026-12-16, rounded)."""
+
+EXPECTED_COLD = EXPECTED | {
+    "booting": 25.0,
+    "opening the device": 10.0,
+    "loading weights": 250.0,
+    "compiling": 550.0,
+    "capturing traces": 160.0,
+}
+"""The same for a cold boot, which fills the device caches (the same bundle's first boot)."""
 
 # tt serve's own output (data/logs/serve-<model>.log)
 WEIGHTS = re.compile(r"^\s*(✓\s+)?weights (\S+?)@")
-IMAGE = re.compile(r"^\s*(✓\s+)?image \S+")
+IMAGE = re.compile(r"^\s*(✓\s+)?(?:image|docker load) \S+")  # tt 1.3 loads a bundle's image tarball
 LAYER_PULL = re.compile(r"^[0-9a-f]{12}: (?:Pulling fs layer|Waiting|Downloading|Extracting)")
 CONTAINER = re.compile(r"^\s*✓ container started")
 PERCENT = re.compile(r"(\d+)%\|")
@@ -162,7 +173,7 @@ class Boot:
                 self.reach("downloading", detail=found.group(2))  # the repo, e.g. Qwen/Qwen3.8-27B
         elif (found := PERCENT.search(line)) and (getting := self._downloading()):
             for n in getting:
-                self.detail[n] = f"{self.detail[n].split(' ')[0]} {found.group(1)}%"
+                self.detail[n] = f"{self.detail[n].split(' ')[0]} · {found.group(1)}%"
         elif IMAGE.match(line):
             self.reach("starting the container" if "✓" in line else "pulling the image")
         elif LAYER_PULL.match(line):
@@ -182,6 +193,16 @@ class Boot:
             for pattern, stage in SINGLE:
                 if pattern.search(line):
                     self.reach(stage)
+
+    def downloaded(self, done: int, total: int) -> None:
+        """The bundle's weights on disk, DONE of TOTAL bytes: the detail and the bar of every
+        model still downloading (tt serve shows no percent when its output goes to a file)."""
+        if total <= 0:
+            return
+        share = min(done / total, 1.0)
+        for n in self._downloading():
+            repo = self.detail[n].split(" ")[0]
+            self.detail[n] = f"{repo} · {done / 1e9:.1f}/{total / 1e9:.1f} GB · {share * 100:.0f}%"
 
     def _downloading(self) -> list[str]:
         """Models downloading a weights repo we know the name of: a bar is its progress."""

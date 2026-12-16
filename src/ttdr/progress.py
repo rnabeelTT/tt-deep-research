@@ -106,6 +106,13 @@ def note(text: str) -> None:
     console.print(Text(f"  ○ {text}", style="dim"))
 
 
+def settled(label: str, detail: str = "", took: float = 0.0) -> None:
+    """A finished step as a permanent line, `✓ label  detail  1m 2s`; above the rows while a
+    Board redraws."""
+    time_taken = f"  {duration(took)}" if took >= 0.8 else ""
+    console.print(Text.assemble(("✓ ", "green"), label, (f"  {detail}" if detail else "", "dim"), (time_taken, "dim")))
+
+
 def pointer(text: str, url: str = "") -> None:
     """A gutter line: where to look next. With URL, the line to act on: bright, the address in
     bold purple and clickable where the terminal supports links."""
