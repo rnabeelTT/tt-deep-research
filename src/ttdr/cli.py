@@ -87,9 +87,9 @@ def up_cmd(
         progress.pointer(f"logs: docker logs ttdr-<service>-1 (for {down})")
         raise typer.Exit(1)
     ui = chosen["ui"]
-    progress.pointer(f"UI: http://localhost:{ui}")
+    progress.pointer("UI:", f"http://localhost:{ui}")
     if r.features.aiq:
-        progress.pointer(f"AI-Q UI: http://localhost:{chosen['aiq-ui']}")
+        progress.pointer("AI-Q UI:", f"http://localhost:{chosen['aiq-ui']}")
     here = f"{getpass.getuser()}@{socket.gethostname()}"
     progress.pointer(f"from another machine: ssh -L {ui}:localhost:{ui} {here}, then the same URL")
     progress.pointer('CLI: ttdr research "…" · ttdr jobs')

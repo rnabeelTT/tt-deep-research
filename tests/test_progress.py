@@ -48,3 +48,15 @@ def test_a_command_that_stops_before_its_first_phase_shows_no_stepper(monkeypatc
     progress.phases("Models", "App")
     progress.finish(ok=False)  # e.g. preflight: tt too old
     assert printed == []
+
+
+def test_the_ui_address_stands_out_and_reads_the_same_as_plain_text(monkeypatch):
+    printed = []
+    monkeypatch.setattr(progress.console, "print", lambda thing: printed.append(thing))
+    progress.pointer("UI:", "http://localhost:3000")
+    progress.pointer("CLI: ttdr jobs")
+    ui, cli = printed
+    assert ui.plain == "  → UI: http://localhost:3000"  # what a pipe (and tt) reads
+    assert not any("dim" in str(span.style) for span in ui.spans)
+    assert any("bold color(99) link http://localhost:3000" == str(span.style) for span in ui.spans)
+    assert cli.style == "dim"  # the other pointers stay quiet

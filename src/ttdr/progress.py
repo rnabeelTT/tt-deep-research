@@ -106,8 +106,13 @@ def note(text: str) -> None:
     console.print(Text(f"  ○ {text}", style="dim"))
 
 
-def pointer(text: str) -> None:
-    console.print(Text(f"  → {text}", style="dim"))
+def pointer(text: str, url: str = "") -> None:
+    """A gutter line: where to look next. With URL, the line to act on: bright, the address in
+    bold purple and clickable where the terminal supports links."""
+    if not url:
+        console.print(Text(f"  → {text}", style="dim"))
+        return
+    console.print(Text.assemble(("  → ", ACCENT), (f"{text} ", "bold"), (url, f"bold {ACCENT} link {url}")))
 
 
 def _live() -> bool:
