@@ -68,3 +68,79 @@ verify:
   - "import torchvision, transformers, qwen_vl_utils, av, fastapi, uvicorn"
   - "import qwen4_cohost.supervisor, qwen4_cohost.embed_app, qwen4_cohost.rerank_app, qwen4_cohost.ipc"
   - "import subprocess; subprocess.run(['/usr/local/bin/tt-lab', '--help'], check=False)"
+
+card:
+  attribution: >-
+    Serves [Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B) through Mark O'Connor's
+    [moconnor/qwen4-35b-a3b-qb2-regen](https://huggingface.co/moconnor/qwen4-35b-a3b-qb2-regen) `tt-lab` engine
+    (tenstorrent/regen-qwen4-35b-a3b-qb2 at 11ba6f5) and its
+    [moconnor/Qwen4-35B-A3B-QB2-ttq](https://huggingface.co/moconnor/Qwen4-35B-A3B-QB2-ttq) weights, next to
+    [Qwen/Qwen3-VL-Embedding-8B](https://huggingface.co/Qwen/Qwen3-VL-Embedding-8B) and
+    [Qwen/Qwen3-VL-Reranker-8B](https://huggingface.co/Qwen/Qwen3-VL-Reranker-8B), which run inside the same
+    `tt-lab` process.
+  description: >-
+    A deep-research serving stack on one QuietBox 2: Qwen4-35B-A3B (MoE, chat, reasoning, tool calls, images,
+    1,048,576-token context, MTP-3 speculative decoding) with Qwen3-VL-Embedding-8B and Qwen3-VL-Reranker-8B (text
+    and page images) on all four chips. `tt-lab` is moconnor's engine with Qwen3-VL embedder, reranker and vision
+    ops added; a Python supervisor serves the embedder and reranker over a socket to it.
+  intended_use: >-
+    Retrieval-augmented and deep-research agents that want long, well-sourced reports and send one or two
+    research jobs at a time.
+  prerequisites: |-
+    - **tt-model with `kind: cohost`** (tenstorrent/tt-model-manager `main`, from PR #214).
+    - Docker.
+    - A QuietBox 2 (two p300 boards) with all four chips free.
+    - Host RAM for the 20 GiB per-layer embedding table, which `tt-lab` maps from disk.
+    - Disk: the weights (Qwen4 repo 45 GB, the two 8B checkpoints 16 GB each), plus the embedder and reranker
+      converted once to `tt-lab`'s layout.
+  quickstart: |-
+    ```bash
+    tt-model pull raahemnabeel/cohost-qwen4-35b-regen-qwen3vl --with-weights
+    tt-model serve raahemnabeel/cohost-qwen4-35b-regen-qwen3vl --port 20000
+    curl -s localhost:20000/v1/chat/completions -H 'Content-Type: application/json' \
+      -d '{"model": "Qwen/Qwen4-35B-A3B", "messages": [{"role": "user", "content": "Hello"}]}'
+    curl -s localhost:20005/v1/embeddings -H 'Content-Type: application/json' -d '{"model": "Qwen/Qwen3-VL-Embedding-8B", "input": ["hello"]}'
+    curl -s localhost:20004/v1/rerank -H 'Content-Type: application/json' -d '{"model": "Qwen/Qwen3-VL-Reranker-8B", "query": "chip", "documents": ["Blackhole", "a cat"]}'
+    curl -s localhost:20006/   # co-host status
+    ```
+    Ports are the serve port plus each member's offset: LLM +0, reranker +4, embedder +5, status +6.
+  performance: |-
+    Measured on one QuietBox 2 (4x Blackhole p300c), 2026-12-17, profile `vision`, all three members loaded,
+    in a deep-research A/B against a Qwen3.8-27B cohost (moconnor/qwen3.8-27b-QB2 with DFlash2 and the same
+    embedder and reranker).
+
+    | Qwen4-35B-A3B | value |
+    | --- | ---: |
+    | Decode, 1 research job | 424-496 tok/s |
+    | Decode, 8 research jobs | 212-295 tok/s per request |
+    | 12K-token prompt, no cached prefix (time to first token) | 0.8 s |
+    | 16-17K-token prompt, 8 research jobs running (time to first token) | 10-18 s |
+    | Deep-research job, median, 1 at a time / 8 at a time | 54 s / 615 s (Qwen3.8: 42 s / 77 s) |
+
+    | Quality | Qwen4 | Qwen3.8 |
+    | --- | ---: | ---: |
+    | DeepResearch Bench RACE (reports, judged blind) | **0.474** | 0.406 |
+    | Short answers with retrieval (36 questions) | 21 | **26** |
+    | GPQA closed-book (30) | **28** | 23 |
+    | HLE closed-book (30) | 2 | **5** |
+
+    The embedder's vectors match the reference ones (cosine 0.994-0.997).
+  limitations: |-
+    - **Slow under load:** with 8 research jobs at once a job takes 8x as long as alone; prompts wait 10-18 s for
+      their first token. Embedder and reranker requests run on the same chips between LLM steps.
+    - **Thinking can run out the budget:** 11 of 60 closed-book questions spent all 32,768 tokens thinking and
+      returned no answer (`finish_reason: length`); Qwen3.8 returned an answer for all 60, median 3,400 tokens.
+    - `tt-lab` here is a modified build of moconnor's engine (Qwen3-VL ops, socket and a 4 GB DRAM reserve
+      added), not the binary moconnor released; the DRAM reserve comes out of the KV and prefix cache pool.
+    - **Validated on hardware (2026-12-17):** the deep-research A/B above (40 research jobs, 60 closed-book
+      questions), text, tool calls and page images. Not run: a long soak, the clean-host check.
+  licensing: >-
+    Qwen4-35B-A3B, Qwen3-VL-Embedding-8B and Qwen3-VL-Reranker-8B: Apache-2.0 (see each model card).
+    moconnor/Qwen4-35B-A3B-QB2-ttq and moconnor/qwen4-35b-a3b-qb2-regen (`tt-lab`): Apache-2.0.
+  license:
+    id: apache-2.0
+  pipeline_tag: text-generation
+  base_model:
+    - Qwen/Qwen4-35B-A3B
+    - Qwen/Qwen3-VL-Embedding-8B
+    - Qwen/Qwen3-VL-Reranker-8B
