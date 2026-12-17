@@ -1,4 +1,5 @@
 import asyncio
+import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -187,6 +188,25 @@ def test_rewrite_that_fixes_citations_is_kept(monkeypatch):
     assert out == fixed and stats["invented after rewrite"] == 0
 
 
+def test_rewrite_that_brings_the_models_notes_is_dropped(monkeypatch):
+    """A rewrite only swaps IDs or deletes sentences; one that grew carries the model's notes."""
+    from collections import Counter
+
+    notes = "I need to check each cited sentence against the real evidence IDs. " * 3
+    monkeypatch.setattr(harness, "chat_model", lambda *a: FakeLLM(f"{notes}\n\nA [W1a2b3c4d.2]. B [W1a2b3c4d.3]."))
+    h = harness.DeepAgentsHarness(RECIPE)
+    report = "A [W1a2b3c4d.2]. B [Fake_10K#p1]."
+    out = asyncio.run(h.check_citations(EvidenceClient(), report, {"W1a2b3c4d.3": "x"}, Counter()))
+    assert out == "A [W1a2b3c4d.2]. B."
+
+
+def test_a_labelled_citation_is_its_id():
+    """[Source: W1a2b3c4d.2] cites W1a2b3c4d.2: not an invented ID, and kept."""
+    report = "A [Source: W1a2b3c4d.2]. B [see W5e6f7a8b, Fake_10K#p1]."
+    assert harness.citations(report) == {"W1a2b3c4d.2", "W5e6f7a8b", "Fake_10K#p1"}
+    assert harness.strip_citations(report, {"W1a2b3c4d.2", "W5e6f7a8b"}) == "A [W1a2b3c4d.2]. B [W5e6f7a8b]."
+
+
 def test_only_sections_with_invented_ids_are_rewritten(monkeypatch):
     from collections import Counter
 
@@ -314,6 +334,7 @@ def _run_scripted(monkeypatch, **kw):
 
     monkeypatch.setattr(harness, "chat_model", lambda *a, **k: ScriptedModel())
     monkeypatch.setattr(harness, "Engine", engine)
+    monkeypatch.setattr(harness, "Sandbox", engine)
     events = []
     h = harness.DeepAgentsHarness(RECIPE, sections=False, **kw)
     result = asyncio.run(h.run("Q", events=lambda kind, data: events.append((kind, data))))
@@ -470,3 +491,63 @@ def test_progress_reports_each_model_reply_and_only_the_planners_todos():
     )
     assert [k for k, _ in events] == ["llm", "todos", "llm"]
     assert events[2][1]["agent"] == "tA"
+
+
+def test_sandbox_code_that_fails_is_the_tools_answer_and_not_run_again(monkeypatch):
+    """Code the sandbox stopped would only be stopped again: one attempt, and the model is told."""
+    attempts = []
+
+    class Stopped:
+        def __init__(self, url):
+            attempts.append(url)
+
+        async def __aenter__(self):
+            raise ConnectionError("server disconnected")
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(harness, "Client", Stopped)
+    call = harness.Sandbox("http://code").call_tool("run_python_code", {"python_code": "1"})
+    result = asyncio.run(call)
+    assert attempts == ["http://code"] and result.is_error
+    assert "2 minutes" in harness._text(result) and "server disconnected" in harness._text(result)
+
+
+def test_the_sandbox_supervisor_restarts_a_server_code_keeps_busy(monkeypatch):
+    """A server that stops answering for longer than the limit is killed and started again."""
+    path = Path(__file__).parents[1] / "docker/pyrun_supervisor.py"
+    spec = importlib.util.spec_from_file_location("pyrun_supervisor", path)
+    sup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sup)
+    clock = [0.0]
+    started, killed_at = [], []
+
+    class Server:
+        def __init__(self, argv):
+            started.append(argv)
+            self.killed = False
+
+        def poll(self):
+            return 0 if self.killed else None
+
+        def kill(self):
+            self.killed = True
+            killed_at.append(clock[0])
+
+        def wait(self):
+            if len(started) == 2:
+                raise SystemExit  # ends the test once it has started a second server
+
+    monkeypatch.setattr(sup.subprocess, "Popen", Server)
+    monkeypatch.setattr(sup.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sup.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(sup, "answers", lambda: clock[0] < 30)  # code starts running at 30 s
+    monkeypatch.setattr(sup.sys, "argv", ["pyrun_supervisor.py", "deno", "run"])
+    try:
+        sup.main()
+    except SystemExit:
+        pass
+    assert started == [["deno", "run"], ["deno", "run"]]
+    last_answer = 30 - sup.EVERY_S
+    assert last_answer + sup.LIMIT_S < killed_at[0] <= last_answer + sup.LIMIT_S + sup.EVERY_S

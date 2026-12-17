@@ -23,6 +23,7 @@ from langchain.agents.middleware import (
 from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 from mcp import Client
+from mcp.types import CallToolResult, TextContent
 
 from ttdr import writer
 from ttdr.corpus import library
@@ -32,6 +33,10 @@ RESEARCH_TOOLS = ("search", "fetch_page", "read_page", "get_evidence")
 DOC_TOOLS = ("find_in_document", "open_pages")
 MAIN_TOOLS = ("write_todos", "task", "verify")
 CODE_TOOLS = ("run_python_code",)
+CODE_FAILED = (
+    "The code did not finish: the sandbox stops code that runs longer than 2 minutes ({!r}). "
+    "Compute it a simpler or faster way."
+)
 """From the recipe's code service (mcp-run-python): sandboxed Python for researchers and planner."""
 TASKS_PER_SUBQUESTION = 4
 """The planner's hard cap on researcher tasks, per sub-question it may plan."""
@@ -111,8 +116,8 @@ pass."""
 FIX_CITATIONS = """Some citations in this report section are not real evidence IDs: {invented}
 
 For every sentence that cites one of them, replace it with the real ID below whose passage
-supports the sentence, or delete the sentence if none does. Change nothing else and reply with
-the whole section.
+supports the sentence, or delete the sentence if none does. Change nothing else. Reply with the
+whole section and nothing more: no notes on what you checked or changed.
 
 Real evidence IDs from the research:
 {listing}"""
@@ -150,6 +155,19 @@ class Engine:
 
     async def call_tool(self, name: str, args: dict):
         return await self._with_client(lambda c: c.call_tool(name, args))
+
+
+class Sandbox(Engine):
+    """The code sandbox. A call runs once, as code that timed out would time out again, and a
+    failure is the tool's answer, so the model can fix its code instead of the run failing."""
+
+    async def call_tool(self, name: str, args: dict):
+        try:
+            async with Client(self.url) as c:
+                return await c.call_tool(name, args)
+        except Exception as exc:  # noqa: BLE001 - reported to the model, which can fix its code
+            text = TextContent(type="text", text=CODE_FAILED.format(exc))
+            return CallToolResult(content=[text], is_error=True)
 
 
 async def _tools(c: Client):
@@ -420,7 +438,7 @@ class DeepAgentsHarness:
         fixed = {"search": pinned} if pinned else None
         tools = mcp_tools(client, await client.list_tools(), fixed)
         if self.recipe.services.code:
-            sandbox = Engine(self.recipe.services.code)
+            sandbox = Sandbox(self.recipe.services.code)
             tools += [
                 t for t in mcp_tools(sandbox, await sandbox.list_tools()) if t.name in CODE_TOOLS
             ]
@@ -489,7 +507,10 @@ class DeepAgentsHarness:
         )
         rewrite = _clean(_content(fixed))
         lost = (citations(section) & known) - citations(rewrite)
-        if lost or len(rewrite) < len(section) // 2:  # drops real citations or most of the text
+        # Swapping IDs and deleting sentences never makes a section much longer: a rewrite that
+        # grew carries the model's notes. One that shrank by half dropped the text.
+        grew = len(rewrite) > len(section) * 1.25
+        if lost or grew or len(rewrite) < len(section) // 2:
             return section
         return rewrite
 
@@ -575,7 +596,9 @@ def strip_citations(report: str, keep: set[str]) -> str:
 
 
 def _tokens(group: str) -> list[str]:
-    return [t.strip() for t in re.split(r"[;,]", group) if t.strip()]
+    """The IDs in one citation bracket, without a label before them ("Source: W1a2b3c4d.2"):
+    IDs have no spaces."""
+    return [t.split()[-1] for t in re.split(r"[;,]", group) if t.strip()]
 
 
 async def _known(client, ids: set[str]) -> set[str]:
