@@ -1,5 +1,5 @@
 extends = "../recipe.toml"
-description = "Bare-metal Qwen4-35B-A3B (qb2-regen, zero TT-Metal, 1M context, MTP-3, reads page images) cohosted with Qwen3-VL-Embedding-8B and Qwen3-VL-Reranker-8B in one 4-chip Blackhole container (~10s warm boot)"
+description = "Qwen4-35B-A3B (1M context, reads page images), the embedder and the reranker as one bundle on all four chips. The best reports in our tests (RACE 0.474, default 0.406) for one or two research jobs at a time; fewer short answers right (21 of 36, default 26) and about 8x the time per job with 8 at once"
 
 [models.ornith]
 bundle = "raahemnabeel/cohost-qwen4-35b-regen-qwen3vl"

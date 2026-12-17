@@ -1,5 +1,5 @@
 version = "0.3.0"
-description = "Recommended. Qwen3.8-27B (reads page images), the embedder and the reranker as one bundle on all four chips: the best reports and by far the fastest research in our tests (median 77 s a question). 262K context, 8 conversations at once. The first start takes about 20 min"
+description = "Recommended. Qwen3.8-27B (reads page images), the embedder and the reranker as one bundle on all four chips: by far the fastest research in our tests (median 77 s a question) and among the most right answers. 262K context, 8 conversations at once. The first start takes about 20 min"
 
 # Models: a registry. `kind` decides the client (chat, embed, decide); `[roles]` decides the job.
 # Swap a model by pointing a role at another entry (see recipes/*.toml overlays).

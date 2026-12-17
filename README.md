@@ -55,13 +55,14 @@ uv run ttdr up
 uv run ttdr up --recipe ornith-35b
 ```
 
-In the A/B the default tied the best short-answer score (26 of 36, Ornith-35B 22), wrote the best reports (RACE 0.424) and finished a job in a third to a ninth of the others' time (median 77 s on the mixed suite); it decodes at 144 tok/s for one user and 538 across 8, about 3x slower while the embedder or reranker works. Its bundle runs moconnor/qwen3.8-27b-QB2 unchanged, with the 8B models ported to its TTNN and a warmup that leaves nothing to compile after trace capture (build and checks in `bundles/cohost-qwen38-dflash/`). The first boot takes about 17 minutes while its caches fill, later ones about 4.
+In the A/B the default tied the best short-answer score (26 of 36, Ornith-35B 22), wrote the best reports (RACE 0.424; the later Qwen4 recipe writes better ones, more slowly) and finished a job in a third to a ninth of the others' time (median 77 s on the mixed suite); it decodes at 144 tok/s for one user and 538 across 8, about 3x slower while the embedder or reranker works. Its bundle runs moconnor/qwen3.8-27b-QB2 unchanged, with the 8B models ported to its TTNN and a warmup that leaves nothing to compile after trace capture (build and checks in `bundles/cohost-qwen38-dflash/`). The first boot takes about 17 minutes while its caches fill, later ones about 4.
 
 Which recipe (`uv run ttdr recipes` lists them; `ttdr up --recipe <name>` serves one):
 
 | Recipe | Choose it for |
 |---|---|
-| default (`cohost-qwen38-27b-dflash`) | Most uses: the best reports and the fastest research, page images read by the LLM; up to 8 conversations at once |
+| default (`cohost-qwen38-27b-dflash`) | Most uses: the fastest research and among the most right answers, page images read by the LLM; up to 8 conversations at once |
+| `cohost-qwen4-35b-regen` | The best reports (RACE 0.474 against the default's 0.406) and a 1M context, one or two research jobs at a time: fewer short answers right (21 of 36) and 8x the time per job with 8 at once |
 | `ornith-35b` | Many users at once (32 conversations), or a stack where search never slows the LLM |
 | `inkling-2-mini-split` | The most short factual answers right (27 of 36 against 26) and a 491K context, when 10x the time per question is acceptable |
 | `cohost-inkling-2-mini` | Long documents: a 1M-token context per conversation (the default: 262K), one research job at a time; Inkling-2-Mini answers about as well as the default but slows to a crawl while search runs |
