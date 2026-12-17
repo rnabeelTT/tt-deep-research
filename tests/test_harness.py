@@ -339,6 +339,32 @@ def test_run_reports_plan_todos_researchers_tools_and_report(monkeypatch):
     assert events[-1][1]["report"] == result.report and "## Sources" in result.report
 
 
+def test_cited_ids_link_to_their_sources_and_all_are_listed():
+    """Each ID in a citation links out, those cited together included, and the Sources list has
+    every one; an ID the store doesn't know stays plain. Quoted back, the links come off."""
+    import asyncio
+
+    class Store:
+        async def call_tool(self, name, args):
+            known = {"W1a2b3c4d.1": "https://a.org", "W5e6f7a8b": "https://b.org"}
+            text = "\n".join(f"[{i}] {i} title\nURL: {known[i]}\nbody" for i in args["ids"] if i in known)
+            return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)])
+
+    report = "# R\n\nOne [W1a2b3c4d.1]. Two [W5e6f7a8b, W1a2b3c4d.1]. Three [W00000000]."
+    out = asyncio.run(harness._with_sources(Store(), report))
+    body, sources = out.split("\n\n## Sources\n")
+    assert body == (
+        "# R\n\nOne [[W1a2b3c4d.1](https://a.org)]. "
+        "Two [[W5e6f7a8b](https://b.org), [W1a2b3c4d.1](https://a.org)]. Three [W00000000]."
+    )
+    assert sources.splitlines() == [
+        "- [W1a2b3c4d.1] W1a2b3c4d.1 title - https://a.org",
+        "- [W5e6f7a8b] W5e6f7a8b title - https://b.org",
+    ]
+    assert harness.EVIDENCE_ID.findall(body) == ["W1a2b3c4d.1", "W5e6f7a8b", "W1a2b3c4d.1", "W00000000"]
+    assert harness._clean(out) == report
+
+
 def test_sources_pins_the_search_scope(monkeypatch):
     _, _, engine = _run_scripted(monkeypatch, sources="corpus")
     searches = [a for n, a in engine.calls if n == "search"]

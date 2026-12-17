@@ -35,7 +35,9 @@ CODE_TOOLS = ("run_python_code",)
 """From the recipe's code service (mcp-run-python): sandboxed Python for researchers and planner."""
 TASKS_PER_SUBQUESTION = 4
 """The planner's hard cap on researcher tasks, per sub-question it may plan."""
-EVIDENCE_ID = re.compile(r"\[((?:W[0-9a-f]{8}(?:\.\d+)?)|(?:[^\[\]\s]+#p\d+\.\d+))\]")
+_ID = r"W[0-9a-f]{8}(?:\.\d+)?|[^\[\]\s]+#p\d+\.\d+"
+EVIDENCE_ID = re.compile(rf"\[({_ID})\]")
+LINKED_ID = re.compile(rf"\[({_ID})\]\([^)\s]*\)")  # [W1a2b3c4d.2](url), as a report links it
 PASSAGE = re.compile(
     r"^\[([^\]\s]+)\] (.*)\n(?:URL: .*\n)?((?:(?!^\[[^\]\s]+\] ).*\n?)*)", re.MULTILINE
 )
@@ -447,7 +449,7 @@ class DeepAgentsHarness:
         if self.sections and report_kind and notes:
             report = _clean(await writer.write(writer_model, question, notes, passages) or report)
         report = await self.check_citations(client, report, seen, stats)
-        report += await _sources(client, report)
+        report = await _with_sources(client, report)
         stats["seconds"] = round(time.perf_counter() - start)
         progress.emit("report", {"report": report})
         return Result(report, stats, list(seen))
@@ -457,7 +459,7 @@ class DeepAgentsHarness:
         the evidence store removed, the Sources list added."""
         client = Engine(self.recipe.services.mcp)
         text = await self.check_citations(client, _clean(text), {}, Counter())
-        return text + await _sources(client, text)
+        return await _with_sources(client, text)
 
     async def check_citations(self, client, report: str, seen: dict, stats: Counter) -> str:
         """Every cited ID must exist in the evidence store. Each section citing invented ones gets
@@ -599,7 +601,12 @@ def _with_context(question: str, context: str) -> str:
 
 
 def _clean(report: str) -> str:
-    return _without_sources(_without_preamble(report))
+    return _unlinked(_without_sources(_without_preamble(report)))
+
+
+def _unlinked(report: str) -> str:
+    """Cited IDs as plain text again: a model quoting a linked report copies the links."""
+    return LINKED_ID.sub(r"\1", report)
 
 
 def _without_preamble(report: str) -> str:
@@ -641,13 +648,23 @@ def _count(msg, stats: Counter, log) -> None:
         )
 
 
-async def _sources(client, report: str) -> str:
-    ids = sorted(set(EVIDENCE_ID.findall(report)))
+async def _with_sources(client, report: str) -> str:
+    """REPORT with each cited ID linked to its source, `[W1a2b3c4d.2]` as `[[W1a2b3c4d.2](url)]`,
+    and the Sources list of every cited ID, those cited together with others included."""
+    ids = sorted(citations(report))
     if not ids:
-        return ""
+        return report
     found = _text(await client.call_tool("get_evidence", {"ids": ids}))
-    lines = [
-        f"- [{m[1]}] {m[2].strip()} - {m[3].strip()}"
+    sources = {
+        m[1]: (m[2].strip(), m[3].strip())
         for m in re.finditer(r"^\[([^\]]+)\] (.*)\nURL: (\S+)", found, re.MULTILINE)
-    ]
-    return "\n\n## Sources\n" + "\n".join(lines) if lines else ""
+    }
+    if not sources:
+        return report
+
+    def linked(m: re.Match) -> str:
+        ids = [f"[{t}]({sources[t][1]})" if t in sources else t for t in _tokens(m.group(1))]
+        return f"{' ' if m.group(0).startswith(' ') else ''}[{', '.join(ids)}]"
+
+    listing = "\n".join(f"- [{eid}] {title} - {url}" for eid, (title, url) in sorted(sources.items()))
+    return CITATION.sub(linked, report) + "\n\n## Sources\n" + listing
