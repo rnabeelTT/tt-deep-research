@@ -683,13 +683,13 @@ def _start(recipe: Recipe, build: bool, log, path: Path | None) -> tuple[dict[st
     from ttdr.recipe import name_of
 
     recipe, chosen = place(recipe)
+    env = compose_env(recipe, path, chosen)
+    write_env(env)  # before serving: `ttdr down` after a failed start stops this recipe's models
     serve_models(recipe, log, name=name_of(path) if path else "")
     progress.heading("Starting the app", phase="App")
     LOGS.mkdir(parents=True, exist_ok=True)
     _aiq_source()
     aiq_config.write(recipe)
-    env = compose_env(recipe, path, chosen)
-    write_env(env)
     for d in ("data/corpus/library", "data/aiq/app"):  # else Docker creates them as root
         Path(d).mkdir(parents=True, exist_ok=True)
     services = app_services(recipe)

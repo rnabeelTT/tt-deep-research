@@ -412,6 +412,25 @@ def test_up_serves_then_starts_the_app_and_waits_for_each_endpoint(monkeypatch, 
     assert "✓ engine" in capsys.readouterr().err
 
 
+def test_a_start_that_fails_serving_leaves_its_recipe_for_down(monkeypatch, tmp_path):
+    """`ttdr down` after a failed `ttdr up --recipe X` stops X's models, not the default's."""
+    from ttdr import recipe as rec
+    from ttdr import stack
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=k\nTTDR_RECIPE=recipe.toml\n")
+    monkeypatch.setattr(stack, "place", lambda r: (r, {"ui": 3000, "api": 8200}))
+
+    def fail(*a, **k):
+        raise SystemExit(1)
+
+    monkeypatch.setattr(stack, "serve_models", fail)
+    with pytest.raises(SystemExit):
+        stack.up(SPLIT, False, lambda m: None, Path("recipes/ornith-35b.toml"))
+    assert rec.started() == "recipes/ornith-35b.toml"
+    assert "OPENAI_API_KEY=k" in (tmp_path / ".env").read_text()
+
+
 @pytest.mark.parametrize("cached", [False, True])
 def test_a_boot_keeps_each_models_stage_times_for_its_next_boot_of_the_same_kind(monkeypatch, tmp_path, cached):
     """A bundle with no device caches yet boots cold (compiles everything); one with them, warm.

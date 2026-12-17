@@ -1,0 +1,51 @@
+# Lightweight bare-metal cohost base image: zero TT-Metal, zero vLLM (~1.5 GB).
+# Runs our compiled C++20 + RISC-V firmware `tt-lab` engine cohosting:
+#   - Qwen4-35B-A3B (480-core Overlay B/C, MTP-3, 1M context) + Qwen4 Vision Tower
+#   - Qwen3-VL-Embedding-8B (TP=4 BFP8)
+#   - Qwen3-VL-Reranker-8B (TP=4 BFP8)
+#   - Shared Qwen3-VL Vision Tower (27 ViT blocks + Main & 3 DeepStack mergers)
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    VENV=/opt/tt-venv \
+    PATH="/opt/tt-venv/bin:/usr/local/bin:/usr/bin:/bin" \
+    PYTHONPATH="/opt/tt-metal" \
+    HOME="/home/tt" \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3.12 \
+      python3.12-venv \
+      ca-certificates \
+      libstdc++6 \
+      libgcc-s1 \
+      libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create venv with minimal CPU-only Python deps for Qwen3-VL processor + FastAPI frontends.
+RUN python3.12 -m venv "$VENV" \
+    && "$VENV/bin/pip" install --no-cache-dir --upgrade pip
+
+RUN "$VENV/bin/pip" install --no-cache-dir \
+      --extra-index-url https://download.pytorch.org/whl/cpu \
+      "torch==2.16.0+cpu" \
+      "torchvision" \
+      "transformers==5.27.1" \
+      "tokenizers" \
+      "fastapi>=0.115" \
+      "uvicorn>=0.32" \
+      "pydantic>=2.9" \
+      "pillow>=10.0" \
+      "numpy>=2.0" \
+      "qwen-vl-utils==0.0.14" \
+      "av>=14.0"
+
+# Bare-metal 4-model cohost binary (zero external shared library deps beyond glibc/libstdc++).
+COPY --chmod=0755 bin/tt-lab /usr/local/bin/tt-lab
+
+# Writable runtime dirs compatible with any host --user UID passed by `tt-model serve`.
+RUN mkdir -p /opt/tt-metal /home/tt/work/logs \
+    && chmod -R 0777 /home/tt \
+    && chmod 0755 /opt/tt-metal
+
+WORKDIR /home/tt/work

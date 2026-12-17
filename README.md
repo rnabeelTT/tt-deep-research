@@ -68,7 +68,7 @@ Which recipe (`uv run ttdr recipes` lists them; `ttdr up --recipe <name>` serves
 | `cohost-ornith-35b` | Reproducing the final benchmark numbers below |
 | `web-search-tavily` | The default with Tavily web search instead of SearXNG (no rate-limit lockouts); needs `TAVILY_API_KEY` |
 
-To switch, stop the running one first (`uv run ttdr down`: commands without `--recipe` use the recipe the app was started with), then `ttdr up --recipe` the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
+To switch, stop the running one first (`uv run ttdr down`: commands without `--recipe` use the recipe `ttdr up` last started, even one that failed partway), then `ttdr up --recipe` the other. Either way, uploaded scans are searchable by their page image at once and by their OCR text once it lands.
 
 | Layer | What |
 |---|---|
