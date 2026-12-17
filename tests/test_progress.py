@@ -67,3 +67,32 @@ def test_a_finished_step_settles_as_a_line_of_its_own(monkeypatch):
     monkeypatch.setattr(progress.console, "print", lambda thing: printed.append(thing))
     progress.settled("weights for ns/bundle", "93.3 GB", 605)
     assert printed[0].plain == "✓ weights for ns/bundle  93.3 GB  10m 5s"
+
+
+def test_a_failed_log_is_shown_from_its_cause_not_its_end():
+    """A TT_FATAL about the mesh sits a hundred lines above the vllm traceback it ends with."""
+    traceback = ["Traceback (most recent call last):", *(f'  File "vllm/x.py", line {i}' for i in range(100))]
+    log = [
+        "TT_THROW: buffers clash with L1 buffers",  # caught while compiling, long before
+        *(["INFO compiling"] * progress.FAILURE),
+        "INFO loading weights",
+        "ERROR worker 1 failed",
+        "TT_FATAL @ mesh_device.cpp:88: mesh shape 1x4 does not fit",
+        "info: 2 devices open",
+        *traceback,
+        "RuntimeError: Engine core initialization failed.",
+    ]
+    shown = progress.cause(log)
+    assert shown[0].startswith("TT_FATAL") and shown[1] == "info: 2 devices open"
+    assert shown[-4] == "…" and shown[-1] == "RuntimeError: Engine core initialization failed."
+    without = [line for line in log if not line.startswith("TT_FATAL")]
+    assert progress.cause(without)[0] == "ERROR worker 1 failed"  # no TT_FATAL: the first error
+    assert progress.cause(["a", "b", "c"]) == ["a", "b", "c"]  # nothing says: the end
+    fatal = log.index(next(line for line in log if line.startswith("TT_FATAL")))
+    assert progress.cause(log[fatal : fatal + 4]) == log[fatal : fatal + 4]  # short: all of it
+
+
+def test_a_crash_by_signal_is_shown_from_the_signal():
+    log = ["INFO loaded", "[c:1] *** Process received signal ***", "[c:1] Signal: Bus error (7)"]
+    log += [f"[c:1] [{i}] python[0x18]" for i in range(30)]
+    assert progress.cause(log)[:2] == log[1:3]

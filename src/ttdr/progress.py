@@ -4,6 +4,7 @@ spinner and bar on what is running, ✓ or ✗ with the time it took, dim detail
 lines (○ a note, → where to look). Without a terminal: plain lines, one per stage a row reaches
 and one per finished row, no motion, no bars."""
 
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -238,7 +239,29 @@ def step(label: str):
         board.set("step", state="done")
 
 
-def tail(path: Path, lines: int = 15) -> None:
-    """The end of a log, indented under the row that failed."""
-    for line in path.read_text(errors="replace").splitlines()[-lines:]:
+FATAL = re.compile(r"\bTT_(?:FATAL|THROW)\b")
+ERROR = re.compile(
+    r"\bERROR\b|^Traceback |\b\w+(?:Error|Exception): |^Fatal Python error|Process received signal"
+)
+FAILURE = 200
+"""A crash is in a log's last lines: tt-metal throws and recovers while compiling, so a
+TT_THROW further up is noise."""
+
+
+def cause(lines: list[str], shown: int = 15, end: int = 3) -> list[str]:
+    """What to show of a failed log: SHOWN lines from the last TT_FATAL or TT_THROW of its
+    failure, else from its first error, then its last END lines (a traceback's message);
+    with neither, its last SHOWN lines."""
+    recent = range(max(0, len(lines) - FAILURE), len(lines))
+    fatal = [i for i in recent if FATAL.search(lines[i])]
+    at = fatal[-1] if fatal else next((i for i in recent if ERROR.search(lines[i])), None)
+    if at is None:
+        return lines[-shown:]
+    rest = lines[at + shown :]
+    return lines[at : at + shown] + (["…", *rest[-end:]] if len(rest) > end else rest)
+
+
+def excerpt(path: Path) -> None:
+    """The lines of a log that say why it failed, indented under the row that failed."""
+    for line in cause(path.read_text(errors="replace").splitlines()):
         console.print(Text(f"    {line}", style="dim"))

@@ -270,7 +270,7 @@ def _watch(
     bundle's logs show (ttdr.boot: downloading, the container, loading weights, compiling,
     capturing traces, its server), then ✓ with how long it took. A row whose logs say nothing
     known stays at its last stage. A start that fails, or a container that exits, stops the wait
-    and shows the end of its log."""
+    and shows why from its log."""
     served = recipe.served()
     groups = {n: [n, *(c for c in m.cohosts if c in served)] for n, m in shown.items()}
     host = {r: n for n, rows in groups.items() for r in rows}
@@ -392,11 +392,11 @@ def _watch(
                 f"`tt model logs {shown[n].bundle}`"
             )
             if n in follows and follows[n][1].path.stat().st_size:
-                progress.pointer(f"the end of {progress.shown(follows[n][1].path)}:")
-                progress.tail(follows[n][1].path)
+                progress.pointer(f"from {progress.shown(follows[n][1].path)}:")
+                progress.excerpt(follows[n][1].path)
             continue
-        progress.pointer(f"{short(shown[n])} did not start; the end of {progress.shown(starts[n][1])}:")
-        progress.tail(starts[n][1])
+        progress.pointer(f"{short(shown[n])} did not start; from {progress.shown(starts[n][1])}:")
+        progress.excerpt(starts[n][1])
     if failed:
         raise SystemExit(1)
     if late:
@@ -708,12 +708,12 @@ def _start(recipe: Recipe, build: bool, log, path: Path | None) -> tuple[dict[st
 
 
 def _logged(cmd: list[str], path: Path) -> None:
-    """Run a noisy command with its output in a log; on failure, show the log's end."""
+    """Run a noisy command with its output in a log; on failure, show why from the log."""
     with path.open("w") as out:
         code = subprocess.run(cmd, stdout=out, stderr=out, check=False).returncode
     if code:
-        progress.pointer(f"`{' '.join(cmd[:4])} …` failed; the end of {progress.shown(path)}:")
-        progress.tail(path)
+        progress.pointer(f"`{' '.join(cmd[:4])} …` failed; from {progress.shown(path)}:")
+        progress.excerpt(path)
         raise SystemExit(code)
 
 

@@ -205,7 +205,7 @@ def test_up_stops_at_a_failed_start_and_shows_its_log(monkeypatch, tmp_path, cap
     assert err.value.code == 1
     shown = capsys.readouterr().err
     assert "✗ Ornith-1.5-35B-A3B" in shown and "did not start" in shown
-    assert "container exited" in shown  # the end of its log
+    assert "container exited" in shown  # from its log
 
 
 BOOT = """\
@@ -289,7 +289,7 @@ def test_up_shows_the_boot_log_of_a_container_that_exits(monkeypatch, tmp_path, 
     shown = capsys.readouterr().err
     assert "✗ Qwen3-VL-Reranker-8B" in shown and "container exited while" in shown
     assert f"`tt model logs {RECIPE.llm.bundle}`" in shown
-    assert "boot-ornith.log" in shown and "TT_THROW out of memory" in shown  # the end of its log
+    assert "boot-ornith.log" in shown and "TT_THROW out of memory" in shown  # its cause
 
 
 def test_instructed_embedder_sends_the_instruction_with_queries_only():
