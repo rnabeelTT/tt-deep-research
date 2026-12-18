@@ -7,7 +7,7 @@ import os
 import socket
 import struct
 import threading
-from typing import Iterable, List, Sequence, Tuple
+from typing import Callable, Iterable, List, Sequence, Tuple
 
 import numpy as np
 
@@ -28,6 +28,14 @@ DEFAULT_SOCK_PATH = os.environ.get("COHOST_SOCK", "/tmp/regen-cohost.sock")
 
 class CohostIpcError(RuntimeError):
     """Raised when the bare-metal cohost socket returns an error or disconnects."""
+
+
+class Cancelled(CohostIpcError):
+    """The caller went away, so the request's remaining batches were not run."""
+
+
+def _never() -> bool:
+    return False
 
 
 def _recv_exact(sock: socket.socket, n: int) -> bytes:
@@ -191,13 +199,15 @@ class CohostIpcClient:
         data["ping_us"] = elapsed_us
         return data
 
-    def embed(self, items: Sequence[object]) -> Tuple[np.ndarray, int]:
+    def embed(self, items: Sequence[object], cancelled: Callable[[], bool] = _never) -> Tuple[np.ndarray, int]:
         """Run Qwen3-VL-Embedding-8B over PairInputs; returns ([N, 4096] float32, total_elapsed_us)."""
         if not items:
             return np.zeros((0, 4096), dtype=np.float32), 0
         outs: List[np.ndarray] = []
         total_us = 0
         for chunk in _chunk_by_tokens(items):
+            if cancelled():
+                raise Cancelled("embed request abandoned by its caller")
             payload = _pack_batch(chunk)
             body, elapsed_us = self._call(OP_EMBED, payload)
             arr = np.frombuffer(body, dtype="<f4").copy().reshape(len(chunk), 4096)
@@ -205,13 +215,15 @@ class CohostIpcClient:
             total_us += elapsed_us
         return np.concatenate(outs, axis=0), total_us
 
-    def rerank(self, items: Sequence[object]) -> Tuple[List[float], int]:
+    def rerank(self, items: Sequence[object], cancelled: Callable[[], bool] = _never) -> Tuple[List[float], int]:
         """Run Qwen3-VL-Reranker-8B over PairInputs; returns (raw yes-no logits, total_elapsed_us)."""
         if not items:
             return [], 0
         scores: List[float] = []
         total_us = 0
         for chunk in _chunk_by_tokens(items):
+            if cancelled():
+                raise Cancelled("rerank request abandoned by its caller")
             payload = _pack_batch(chunk)
             body, elapsed_us = self._call(OP_RERANK, payload)
             arr = np.frombuffer(body, dtype="<f4")

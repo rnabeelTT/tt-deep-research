@@ -9,7 +9,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 
 from .inputs import MAX_LENGTH_RERANK, PairFormatter
+from .connection import BodySizeLimit, run_while_connected
 from .ipc import CohostIpcClient, CohostIpcError, DEFAULT_SOCK_PATH
 from .media import RequestError, decode_input
 
@@ -78,7 +79,7 @@ class RerankService:
     def close(self) -> None:
         self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def score_pairs(self, pairs: list[tuple[Any, Any]], instruction: str | None) -> tuple[list[float], int]:
+    def score_pairs(self, pairs: list[tuple[Any, Any]], instruction: str | None, cancelled: Callable[[], bool]) -> tuple[list[float], int]:
         def _fmt(pair):
             q, d = pair
             return self.formatter(q, d, instruction=instruction)
@@ -88,7 +89,7 @@ class RerankService:
         else:
             formatted = list(self.pool.map(_fmt, pairs))
         total_tokens = sum(p.length for p in formatted)
-        logits, _elapsed_us = self.ipc.rerank(formatted)
+        logits, _elapsed_us = self.ipc.rerank(formatted, cancelled)
         return logits, total_tokens
 
 
@@ -134,12 +135,7 @@ def create_app(model_path: str | None = None, sock_path: str | None = None) -> F
 
     app = FastAPI(title="Qwen3-VL-Reranker-8B (Bare-Metal Cohost)", lifespan=lifespan)
 
-    @app.middleware("http")
-    async def limit_body_size(request: Request, call_next):
-        length = request.headers.get("content-length")
-        if length is not None and length.isdigit() and int(length) > MAX_BODY_BYTES:
-            return _error_response(413, f"request body is {int(length)} bytes; limit is {MAX_BODY_BYTES}", code="body_too_large")
-        return await call_next(request)
+    app.add_middleware(BodySizeLimit, max_bytes=MAX_BODY_BYTES)
 
     @app.exception_handler(RequestError)
     async def _req_err(_request: Request, exc: RequestError):
@@ -223,12 +219,12 @@ def create_app(model_path: str | None = None, sock_path: str | None = None) -> F
         if body.max_tokens_per_doc is not None and body.max_tokens_per_doc < 1:
             raise RequestError("max_tokens_per_doc must be a positive integer", param="max_tokens_per_doc")
 
-        def _run():
+        def _run(cancelled):
             q_dec = decode_input(body.query, "query")
             d_dec = [decode_input(d, f"documents[{i}]") for i, d in enumerate(docs)]
-            return svc.score_pairs([(q_dec, d) for d in d_dec], body.instruction)
+            return svc.score_pairs([(q_dec, d) for d in d_dec], body.instruction, cancelled)
 
-        logits, tokens = await run_in_threadpool(_run)
+        logits, tokens = await run_while_connected(request, _run)
         rows = []
         for i, s in enumerate(logits):
             row: dict[str, Any] = {"index": i, "relevance_score": sigmoid(s)}
@@ -262,14 +258,14 @@ def create_app(model_path: str | None = None, sock_path: str | None = None) -> F
         if len(d_raw) > MAX_SCORE_PAIRS:
             raise RequestError(f"at most {MAX_SCORE_PAIRS} pairs per request, got {len(d_raw)}", param="text_2")
 
-        def _run():
+        def _run(cancelled):
             qs = [decode_input(x, f"text_1[{i}]") for i, x in enumerate(q_raw)]
             ds = [decode_input(x, f"text_2[{i}]") for i, x in enumerate(d_raw)]
             one = len(qs) == 1
             pairs = [(qs[0] if one else qs[i], x) for i, x in enumerate(ds)]
-            return svc.score_pairs(pairs, body.instruction)
+            return svc.score_pairs(pairs, body.instruction, cancelled)
 
-        logits, tokens = await run_in_threadpool(_run)
+        logits, tokens = await run_while_connected(request, _run)
         data = []
         for i, s in enumerate(logits):
             row: dict[str, Any] = {"index": i, "object": "score", "score": sigmoid(s)}

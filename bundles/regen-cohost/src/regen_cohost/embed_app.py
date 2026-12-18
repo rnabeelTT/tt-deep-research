@@ -8,7 +8,7 @@ import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 from fastapi import FastAPI, Request
@@ -19,6 +19,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 
 from .inputs import EmbedFormatter, MAX_LENGTH_EMBED
+from .connection import BodySizeLimit, run_while_connected
 from .ipc import CohostIpcClient, CohostIpcError, DEFAULT_SOCK_PATH
 from .media import RequestError, decode_input
 
@@ -59,7 +60,7 @@ class EmbedService:
     def close(self) -> None:
         self.pool.shutdown(wait=False, cancel_futures=True)
 
-    def embed_items(self, raw_items: list[Any], instruction: str | None) -> tuple[np.ndarray, int]:
+    def embed_items(self, raw_items: list[Any], instruction: str | None, cancelled: Callable[[], bool]) -> tuple[np.ndarray, int]:
         def _prep(idx_val):
             idx, val = idx_val
             dec = decode_input(val, f"input[{idx}]")
@@ -70,7 +71,7 @@ class EmbedService:
         else:
             formatted = list(self.pool.map(_prep, enumerate(raw_items)))
         total_tokens = sum(p.length for p in formatted)
-        vecs, _elapsed_us = self.ipc.embed(formatted)
+        vecs, _elapsed_us = self.ipc.embed(formatted, cancelled)
         return vecs, total_tokens
 
 
@@ -107,12 +108,7 @@ def create_app(model_path: str | None = None, sock_path: str | None = None) -> F
 
     app = FastAPI(title="Qwen3-VL-Embedding-8B (Bare-Metal Cohost)", lifespan=lifespan)
 
-    @app.middleware("http")
-    async def limit_body_size(request: Request, call_next):
-        length = request.headers.get("content-length")
-        if length is not None and length.isdigit() and int(length) > MAX_BODY_BYTES:
-            return _error_response(413, f"request body is {int(length)} bytes; limit is {MAX_BODY_BYTES}", code="body_too_large")
-        return await call_next(request)
+    app.add_middleware(BodySizeLimit, max_bytes=MAX_BODY_BYTES)
 
     @app.exception_handler(RequestError)
     async def _req_err(_request: Request, exc: RequestError):
@@ -200,7 +196,7 @@ def create_app(model_path: str | None = None, sock_path: str | None = None) -> F
         if fmt not in ("float", "base64"):
             raise RequestError("encoding_format must be 'float' or 'base64'", param="encoding_format")
 
-        vecs, tokens = await run_in_threadpool(svc.embed_items, items, body.instruction)
+        vecs, tokens = await run_while_connected(request, svc.embed_items, items, body.instruction)
         data = []
         for i in range(len(items)):
             v = np.asarray(vecs[i], dtype=np.float32)[:dim]
