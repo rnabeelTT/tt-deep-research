@@ -1,0 +1,70 @@
+schema: "5.1"
+repo: raahemnabeel/cohost-qwen4-35b-p300x2-qwen3vl
+name: cohost-qwen4-35b-p300x2-qwen3vl
+
+weights:
+  repo: Qwen/Qwen4-35B-A3B
+  revision: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+
+auxiliary_weights:
+  - repo: changh95/Qwen4-35B-A3B-p300x2
+    revision: 856f16bdb67bb5d00df842c5d3ceb963ae0e66b0
+  - repo: RadixArk/Qwen4-35B-A3B-Dflash2
+    revision: cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7
+  - repo: Qwen/Qwen3-VL-Embedding-8B
+    revision: 2c4565515e0f265c6511776e7193b22c0968ddc7
+  - repo: Qwen/Qwen3-VL-Reranker-8B
+    revision: b212dc8c91a8164aef1ea2de9c1a867611e75c04
+
+kind: cohost
+arch: blackhole
+
+runtime:
+  base_image: cohost-qwen4-35b-p300x2-base:latest
+  tt_cohost:
+    repo: https://github.com/jashansinghTT/tt-cohost
+    ref: 4c114bf7429e2a90388d06132a8e52e42ef32571
+  code:
+    - root: ../regen-cohost/src
+      paths:
+        - regen_cohost
+        - tt_cohost
+  members:
+    - name: qwen4
+      kind: vllm
+      model: Qwen/Qwen4-35B-A3B
+      port_offset: 0
+      args: [qwen4, serve, --hf, "{weights}", --experts-overlay, "{aux[changh95/Qwen4-35B-A3B-p300x2]}/gptq-bf4-experts",
+             --device, --chips, "4", --transport, auto, --full, --ple-preload, --context, "262144",
+             --batch, "8", --twins, --host, 0.0.0.0, --port, "{port}",
+             --dflash2, "{aux[RadixArk/Qwen4-35B-A3B-Dflash2]}", --qwen3vl-embed, "{embed}",
+             --qwen3vl-rerank, "{rerank}", --qwen3vl-vision, "{vision}", --cohost-sock, "{sock}"]
+    - name: rerank
+      kind: app
+      app: regen_cohost.rerank_app:create_app
+      model: Qwen/Qwen3-VL-Reranker-8B
+      port_offset: 4
+    - name: embed
+      kind: app
+      app: regen_cohost.embed_app:create_app
+      model: Qwen/Qwen3-VL-Embedding-8B
+      port_offset: 5
+
+serve:
+  port: 8000
+
+serve_profiles:
+  - name: vision
+    hardware: p300x2
+    mesh_device: P150x4
+    env:
+      LLM_WEIGHTS_REPO: Qwen/Qwen4-35B-A3B
+      LLM_WEIGHTS_REV: c06f0c19d9411aba77f8d5948f69ae825c7161cb
+      QWEN3VL_EMBED_REV: 2c4565515e0f265c6511776e7193b22c0968ddc7
+      QWEN3VL_RERANK_REV: b212dc8c91a8164aef1ea2de9c1a867611e75c04
+      TT_METAL_PINNED_MEMORY_CACHE_LIMIT_BYTES: "0"
+
+verify:
+  - "import regen_cohost.supervisor, regen_cohost.embed_app, regen_cohost.rerank_app, regen_cohost.ipc"
+  - "import torchvision, transformers, qwen_vl_utils, av, fastapi, uvicorn"
+  - "import subprocess; assert subprocess.run(['/usr/local/bin/tt-lab', 'convert-qwen3vl'], capture_output=True).returncode != 127"

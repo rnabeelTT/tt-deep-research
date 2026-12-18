@@ -1,0 +1,64 @@
+schema: "5.1"
+repo: raahemnabeel/cohost-inkling2-mini-regen-qwen3vl
+name: cohost-inkling2-mini-regen-qwen3vl
+
+weights:
+  repo: moconnor/Inkling-2-Mini-QB2-ttq
+  revision: 54e0433f245f3fb7064cd02f2972e9cbe8ed72d0
+
+auxiliary_weights:
+  - repo: Qwen/Qwen3-VL-Embedding-8B
+    revision: 2c4565515e0f265c6511776e7193b22c0968ddc7
+  - repo: Qwen/Qwen3-VL-Reranker-8B
+    revision: b212dc8c91a8164aef1ea2de9c1a867611e75c04
+
+kind: cohost
+arch: blackhole
+
+runtime:
+  base_image: cohost-inkling2-mini-regen-base:latest
+  tt_cohost:
+    repo: https://github.com/jashansinghTT/tt-cohost
+    ref: 4c114bf7429e2a90388d06132a8e52e42ef32571
+  code:
+    - root: ../regen-cohost/src
+      paths:
+        - regen_cohost
+        - tt_cohost
+  members:
+    - name: inkling2
+      kind: vllm
+      model: thinkingmachines/Inkling-2-Mini
+      port_offset: 0
+      args: [serve, --ttq, "{weights}/inkling2-mini-bfp4-core38.ttq", --host, 0.0.0.0, --port, "{port}",
+             --served-model-name, thinkingmachines/Inkling-2-Mini, --users, "8", --context, "1048576", --mtp,
+             --qwen3vl-embed, "{embed}", --qwen3vl-rerank, "{rerank}", --qwen3vl-vision, "{vision}",
+             --cohost-sock, "{sock}"]
+    - name: rerank
+      kind: app
+      app: regen_cohost.rerank_app:create_app
+      model: Qwen/Qwen3-VL-Reranker-8B
+      port_offset: 4
+    - name: embed
+      kind: app
+      app: regen_cohost.embed_app:create_app
+      model: Qwen/Qwen3-VL-Embedding-8B
+      port_offset: 5
+
+serve:
+  port: 8000
+
+serve_profiles:
+  - name: vision
+    hardware: p300x2
+    mesh_device: P150x4
+    env:
+      LLM_WEIGHTS_REPO: moconnor/Inkling-2-Mini-QB2-ttq
+      LLM_WEIGHTS_REV: 54e0433f245f3fb7064cd02f2972e9cbe8ed72d0
+      QWEN3VL_EMBED_REV: 2c4565515e0f265c6511776e7193b22c0968ddc7
+      QWEN3VL_RERANK_REV: b212dc8c91a8164aef1ea2de9c1a867611e75c04
+
+verify:
+  - "import regen_cohost.supervisor, regen_cohost.embed_app, regen_cohost.rerank_app, regen_cohost.ipc"
+  - "import torchvision, transformers, qwen_vl_utils, av, fastapi, uvicorn"
+  - "import subprocess; assert subprocess.run(['/usr/local/bin/tt-lab', 'convert-qwen3vl'], capture_output=True).returncode != 127"

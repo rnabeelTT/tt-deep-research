@@ -1,0 +1,66 @@
+schema: "5.1"
+repo: raahemnabeel/cohost-gemma4-31b-regen-qwen3vl
+name: cohost-gemma4-31b-regen-qwen3vl
+
+weights:
+  repo: moconnor/Gemma-4-31B-IT-QB2-ttq
+  revision: a37f443c6514c4699d3ede0ef3dc2aefda22dc4d
+
+auxiliary_weights:
+  - repo: Qwen/Qwen3-VL-Embedding-8B
+    revision: 2c4565515e0f265c6511776e7193b22c0968ddc7
+  - repo: Qwen/Qwen3-VL-Reranker-8B
+    revision: b212dc8c91a8164aef1ea2de9c1a867611e75c04
+
+kind: cohost
+arch: blackhole
+
+runtime:
+  base_image: cohost-gemma4-31b-regen-base:latest
+  tt_cohost:
+    repo: https://github.com/jashansinghTT/tt-cohost
+    ref: 4c114bf7429e2a90388d06132a8e52e42ef32571
+  code:
+    - root: ../regen-cohost/src
+      paths:
+        - regen_cohost
+        - tt_cohost
+  members:
+    - name: gemma4
+      kind: vllm
+      model: google/gemma-4-31B-it
+      port_offset: 0
+      args: [serve, --device, --host, 0.0.0.0, --port, "{port}", --model, google/gemma-4-31B-it,
+             --tokenizer, "{weights}/tokenizer.json", --ttq, "{weights}/gemma4-31b-v2-bfp4mlp.ttq",
+             --mtp, "{weights}/gemma4-31b-mtp-folded.safetensors", --vision, "{weights}/gemma4-31b-vision-bfp8.ttq",
+             --gen-config, "{weights}/generation_config.json", --users, "8", --context, "262144",
+             --max-tokens, "262144", --qwen3vl-embed, "{embed}", --qwen3vl-rerank, "{rerank}",
+             --qwen3vl-vision, "{vision}", --cohost-sock, "{sock}"]
+    - name: rerank
+      kind: app
+      app: regen_cohost.rerank_app:create_app
+      model: Qwen/Qwen3-VL-Reranker-8B
+      port_offset: 4
+    - name: embed
+      kind: app
+      app: regen_cohost.embed_app:create_app
+      model: Qwen/Qwen3-VL-Embedding-8B
+      port_offset: 5
+
+serve:
+  port: 8000
+
+serve_profiles:
+  - name: vision
+    hardware: p300x2
+    mesh_device: P150x4
+    env:
+      LLM_WEIGHTS_REPO: moconnor/Gemma-4-31B-IT-QB2-ttq
+      LLM_WEIGHTS_REV: a37f443c6514c4699d3ede0ef3dc2aefda22dc4d
+      QWEN3VL_EMBED_REV: 2c4565515e0f265c6511776e7193b22c0968ddc7
+      QWEN3VL_RERANK_REV: b212dc8c91a8164aef1ea2de9c1a867611e75c04
+
+verify:
+  - "import regen_cohost.supervisor, regen_cohost.embed_app, regen_cohost.rerank_app, regen_cohost.ipc"
+  - "import torchvision, transformers, qwen_vl_utils, av, fastapi, uvicorn"
+  - "import subprocess; assert subprocess.run(['/usr/local/bin/tt-lab', 'convert-qwen3vl'], capture_output=True).returncode != 127"

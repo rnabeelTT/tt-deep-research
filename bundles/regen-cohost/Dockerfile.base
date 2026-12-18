@@ -1,0 +1,31 @@
+# Base image for a bare-metal engine that hosts the Qwen3-VL embedder and reranker beside its LLM.
+# Build from the bundle's directory, which holds the engine binary at bin/tt-lab:
+#   docker build -f ../regen-cohost/Dockerfile.base -t <name>-base .
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    VENV=/opt/tt-venv \
+    PATH="/opt/tt-venv/bin:/usr/local/bin:/usr/bin:/bin" \
+    PYTHONPATH="/opt/tt-metal" \
+    HOME="/home/tt" \
+    PYTHONUNBUFFERED=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3.12 python3.12-venv ca-certificates libstdc++6 libgcc-s1 libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# CPU-only Python for the Qwen3-VL processor and the FastAPI frontends.
+RUN python3.12 -m venv "$VENV" \
+    && "$VENV/bin/pip" install --no-cache-dir --upgrade pip \
+    && "$VENV/bin/pip" install --no-cache-dir \
+      --extra-index-url https://download.pytorch.org/whl/cpu \
+      "torch==2.16.0+cpu" torchvision "transformers==5.27.1" tokenizers \
+      "fastapi>=0.115" "uvicorn>=0.32" "pydantic>=2.9" "pillow>=10.0" "numpy>=2.0" \
+      "qwen-vl-utils==0.0.14" "av>=14.0"
+
+COPY --chmod=0755 bin/tt-lab /usr/local/bin/tt-lab
+
+# Writable for any host UID `tt-model serve` passes with --user.
+RUN mkdir -p /opt/tt-metal /home/tt/work/logs && chmod -R 0777 /home/tt && chmod 0755 /opt/tt-metal
+
+WORKDIR /home/tt/work
